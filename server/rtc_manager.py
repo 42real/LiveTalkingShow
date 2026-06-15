@@ -206,10 +206,21 @@ class RTCManager:
         """Handle transparent-display WebRTC using one packed video track."""
         params = await request.json()
         offer = RTCSessionDescription(sdp=params["sdp"], type=params["type"])
+        requested_sessionid = str(params.get("sessionid", "")).strip() or None
+        had_existing_session = False
+        if requested_sessionid:
+            had_existing_session = session_manager.has_session(requested_sessionid)
+        elif session_manager.default_alpha_sessionid:
+            had_existing_session = session_manager.has_session(session_manager.default_alpha_sessionid)
 
-        sessionid = await session_manager.create_session(params)
-        session_manager.default_alpha_sessionid = sessionid
-        logger.info("packed alpha webrtc offer sessionid=%s param_keys=%s", sessionid, sorted(params.keys()))
+        sessionid = await session_manager.get_or_create_alpha_session(params, requested_sessionid)
+        logger.info(
+            "packed alpha webrtc offer sessionid=%s requested_sessionid=%s reused=%s param_keys=%s",
+            sessionid,
+            requested_sessionid or "",
+            had_existing_session,
+            sorted(params.keys()),
+        )
         avatar_session = session_manager.get_session(sessionid)
 
         ice_server = RTCIceServer(urls="stun:stun.freeswitch.org:3478")
@@ -223,7 +234,8 @@ class RTCManager:
 
         from server.alpha_webrtc import PackedAlphaWebRTCPlayer
 
-        player = PackedAlphaWebRTCPlayer(avatar_session, params=params)
+        # Packed alpha WebRTC reuses the long-lived alpha session render thread.
+        player = PackedAlphaWebRTCPlayer(avatar_session, manage_worker=False, params=params)
 
         @pc.on("connectionstatechange")
         async def on_connectionstatechange():
@@ -232,7 +244,6 @@ class RTCManager:
                 player.stop_worker()
                 await pc.close()
                 self.pcs.discard(pc)
-                session_manager.remove_session(sessionid)
 
         await pc.setRemoteDescription(offer)
 
@@ -246,7 +257,6 @@ class RTCManager:
             player.stop_worker()
             await pc.close()
             self.pcs.discard(pc)
-            session_manager.remove_session(sessionid)
             return web.Response(
                 status=400,
                 content_type="application/json",
@@ -258,7 +268,6 @@ class RTCManager:
                 player.stop_worker()
                 await pc.close()
                 self.pcs.discard(pc)
-                session_manager.remove_session(sessionid)
                 return web.Response(
                     status=400,
                     content_type="application/json",

@@ -779,6 +779,7 @@ function App() {
       sdp: peer.localDescription.sdp,
       type: peer.localDescription.type
     };
+    if (sessionId) body.sessionid = sessionId;
     if (videoMaxWidth > 0) body.max_width = videoMaxWidth;
     if (videoMaxHeight > 0) body.max_height = videoMaxHeight;
     if (videoPreviewFps > 0) body.fps = videoPreviewFps;
@@ -805,6 +806,7 @@ function App() {
     }
     addLog('packed WebRTC 已连接', {
       sessionid: answer.sessionid,
+      reused_session: !!sessionId && sessionId === answer.sessionid,
       tracks: answer.tracks
     });
   }, [
@@ -812,6 +814,7 @@ function App() {
     applyPackedAudioPlayback,
     attachPackedVideoTrack,
     normalized.packedOffer,
+    sessionId,
     stopPackedWebRTC,
     videoMaxHeight,
     videoMaxWidth,
