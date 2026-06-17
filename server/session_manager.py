@@ -84,6 +84,8 @@ class SessionManager:
                     render_quit.set()
                 if render_thread is not None and render_thread.is_alive():
                     render_thread.join(timeout=3)
+                if avatar_session is not None and hasattr(avatar_session, "stop_fake_mouth_motion"):
+                    avatar_session.stop_fake_mouth_motion()
                 player = getattr(getattr(avatar_session, "output", None), "_player", None)
                 if player is not None and hasattr(player, "stop_worker"):
                     player.stop_worker()

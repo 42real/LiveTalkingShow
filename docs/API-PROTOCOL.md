@@ -74,6 +74,7 @@ LiveTalking -> 视频/音频输出
 | `POST` | `/alpha/session` | JSON | 创建或复用 alpha session。 |
 | `POST` | `/alpha/close` | JSON | 关闭默认或指定 alpha session。 |
 | `POST` | `/alpha/speak` | JSON | 输入文字，由 LiveTalking 调 TTS 后驱动数字人。 |
+| `GET` / `POST` | `/alpha/mouth_motion` | JSON | 用伪音频控制数字人持续动嘴。 |
 | `GET` | `/alpha/input/audio` | WebSocket JSON + binary | 接收外部 TTS 推来的 PCM 音频。 |
 | `POST` | `/alpha/webrtc/packed_offer` | WebRTC JSON | packed 单视频轨透明输出。 |
 | `POST` | `/alpha/webrtc/offer` | WebRTC JSON | color/alpha 双视频轨透明输出。 |
@@ -293,6 +294,77 @@ end 消息：
 {"type": "error", "code": "InvalidRequest", "message": "message must be JSON"}
 {"type": "error", "code": "NotFound", "message": "session not found"}
 {"type": "error", "code": "InvalidState", "message": "binary audio received before start"}
+```
+
+## 输入：伪音频动嘴
+
+用于在没有真实 TTS 音频时让数字人持续动嘴。该接口向 avatar 内部喂入伪 PCM，嘴型仍走原模型推理；默认输出端只收到静音，不播放伪音频声音。
+
+开启：
+
+```http
+POST /alpha/mouth_motion
+Content-Type: application/json
+```
+
+```json
+{
+  "sessionid": "123456",
+  "enabled": true,
+  "mode": "random",
+  "amplitude": 0.16,
+  "mute_output": true,
+  "pause_on_real_audio": true,
+  "idle_timeout": 0.35,
+  "max_queue_chunks": 1
+}
+```
+
+关闭：
+
+```json
+{
+  "sessionid": "123456",
+  "enabled": false
+}
+```
+
+查询：
+
+```http
+GET /alpha/mouth_motion?sessionid=123456
+```
+
+字段：
+
+| 字段 | 默认 | 范围/取值 | 说明 |
+| --- | --- | --- | --- |
+| `sessionid` | 默认 alpha session | string | 目标 session。 |
+| `enabled` | 必填 | bool | 开启或关闭。 |
+| `mode` | `random` | `random` / `sine` / `noise` | 伪音频形态。 |
+| `amplitude` | `0.16` | `0.01-1.0` | 嘴部运动幅度。 |
+| `mute_output` | `true` | bool | 输出端是否静音伪音频。 |
+| `pause_on_real_audio` | `true` | bool | 真实音频到来时是否暂停伪音频。 |
+| `idle_timeout` | `0.35` | `0-5.0` 秒 | 真实音频结束后恢复伪音频的等待时间。 |
+| `max_queue_chunks` | `1` | `1-20` | 伪音频最多排队 chunk 数。 |
+
+返回：
+
+```json
+{
+  "code": 0,
+  "msg": "ok",
+  "data": {
+    "enabled": true,
+    "mode": "random",
+    "amplitude": 0.16,
+    "mute_output": true,
+    "pause_on_real_audio": true,
+    "idle_timeout": 0.35,
+    "max_queue_chunks": 1,
+    "sessionid": "123456"
+  }
+}
 ```
 
 ## 输出：WebRTC

@@ -1045,6 +1045,8 @@ async def admin_sessions(request):
                         "batch_size": getattr(s_opt, "batch_size", 0),
                         "customopt": getattr(s_opt, "customopt", []),
                     })
+                if hasattr(avatar_session, "fake_mouth_motion_status"):
+                    s_data["fake_mouth_motion"] = avatar_session.fake_mouth_motion_status()
                 sessions_info.append(s_data)
         return json_ok(data={"sessions": sessions_info})
     except Exception as e:
@@ -1138,6 +1140,55 @@ async def alpha_speak(request):
         return json_ok(data={"sessionid": sessionid})
     except Exception as e:
         logger.exception('alpha_speak exception:')
+        return json_error(str(e))
+
+
+async def alpha_mouth_motion(request):
+    """Control fake-audio mouth motion for alpha display sessions."""
+    try:
+        if request.method == "POST":
+            params = await read_json_params(request)
+        else:
+            params = dict(request.rel_url.query)
+
+        requested_sessionid = str(params.get("sessionid", "")).strip() or None
+
+        if request.method == "GET" or "enabled" not in params:
+            sessionid = requested_sessionid or session_manager.default_alpha_sessionid
+            if not sessionid:
+                return json_ok(data={"sessionid": "", "enabled": False})
+            avatar_session = get_session(request, sessionid)
+            if avatar_session is None:
+                return json_error("session not found")
+            if not hasattr(avatar_session, "fake_mouth_motion_status"):
+                return json_error("current avatar does not support fake mouth motion")
+            return json_ok(data=avatar_session.fake_mouth_motion_status())
+
+        session_params = _collect_session_params(params)
+        sessionid = await session_manager.get_or_create_alpha_session(session_params, requested_sessionid)
+        avatar_session = get_session(request, sessionid)
+        if avatar_session is None:
+            return json_error("session not found")
+        if not hasattr(avatar_session, "start_fake_mouth_motion"):
+            return json_error("current avatar does not support fake mouth motion")
+
+        enabled = _bool_param(params.get("enabled"), False)
+        if enabled:
+            status = avatar_session.start_fake_mouth_motion(
+                mode=str(params.get("mode", "random")),
+                amplitude=_float_param(params.get("amplitude"), default=0.16, min_value=0.01, max_value=1.0),
+                mute_output=_bool_param(params.get("mute_output"), True),
+                pause_on_real_audio=_bool_param(params.get("pause_on_real_audio"), True),
+                idle_timeout=_float_param(params.get("idle_timeout"), default=0.35, min_value=0.0, max_value=5.0),
+                max_queue_chunks=_int_param(params.get("max_queue_chunks"), default=1, min_value=1, max_value=20),
+            )
+            logger.info("alpha/mouth_motion enabled sessionid=%s status=%s", sessionid, status)
+        else:
+            status = avatar_session.stop_fake_mouth_motion()
+            logger.info("alpha/mouth_motion disabled sessionid=%s status=%s", sessionid, status)
+        return json_ok(data=status)
+    except Exception as e:
+        logger.exception('alpha_mouth_motion exception:')
         return json_error(str(e))
 
 
@@ -1828,6 +1879,8 @@ def setup_routes(app):
     app.router.add_post("/close_session", close_session)
     app.router.add_post("/alpha/session", alpha_session)
     app.router.add_post("/alpha/speak", alpha_speak)
+    app.router.add_get("/alpha/mouth_motion", alpha_mouth_motion)
+    app.router.add_post("/alpha/mouth_motion", alpha_mouth_motion)
     app.router.add_post("/alpha/close", alpha_close)
     app.router.add_get("/alpha/tuning", alpha_tuning)
     app.router.add_post("/alpha/tuning", alpha_tuning)

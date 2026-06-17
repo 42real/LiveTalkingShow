@@ -30,7 +30,7 @@ import glob
 import resampy
 import queue
 from queue import Queue
-from threading import Thread, Event
+from threading import Thread, Event, RLock, current_thread
 from io import BytesIO
 import soundfile as sf
 import asyncio
@@ -72,6 +72,19 @@ class BaseAvatar:
         self._record_video_pipe = None
         self._record_audio_pipe = None
         self.width = self.height = 0
+        self._last_real_audio_at = 0.0
+        self._fake_mouth_lock = RLock()
+        self._fake_mouth_stop_event = None
+        self._fake_mouth_thread = None
+        self._fake_mouth_config = {
+            "enabled": False,
+            "mode": "random",
+            "amplitude": 0.16,
+            "mute_output": True,
+            "pause_on_real_audio": True,
+            "idle_timeout": 0.35,
+            "max_queue_chunks": 1,
+        }
 
         self.custom_audiotype = 0 # 0: normal, 1: sinlence, >1: custom audio
         self.custom_img_cycle = {}
@@ -121,6 +134,8 @@ class BaseAvatar:
             self.tts.put_msg_txt(msg, datainfo)
     
     def put_audio_frame(self, audio_chunk:NDArray[np.float32], datainfo:dict={}): # 16khz 20ms pcm
+        if not (isinstance(datainfo, dict) and datainfo.get("_fake_mouth")):
+            self._last_real_audio_at = time.perf_counter()
         if hasattr(self, 'asr'):
             self.asr.put_audio_frame(audio_chunk, datainfo)
 
@@ -186,6 +201,163 @@ class BaseAvatar:
 
     def is_speaking(self) -> bool:
         return self.speaking
+
+    def start_fake_mouth_motion(
+        self,
+        mode: str = "random",
+        amplitude: float = 0.16,
+        mute_output: bool = True,
+        pause_on_real_audio: bool = True,
+        idle_timeout: float = 0.35,
+        max_queue_chunks: int = 1,
+    ) -> dict:
+        mode = str(mode or "random").strip().lower()
+        if mode not in {"random", "sine", "noise"}:
+            mode = "random"
+        try:
+            amplitude = float(amplitude)
+        except (TypeError, ValueError):
+            amplitude = 0.16
+        amplitude = max(0.01, min(1.0, amplitude))
+        try:
+            idle_timeout = float(idle_timeout)
+        except (TypeError, ValueError):
+            idle_timeout = 0.35
+        idle_timeout = max(0.0, min(5.0, idle_timeout))
+        try:
+            max_queue_chunks = int(max_queue_chunks)
+        except (TypeError, ValueError):
+            max_queue_chunks = 1
+        max_queue_chunks = max(1, min(20, max_queue_chunks))
+
+        with self._fake_mouth_lock:
+            self._fake_mouth_config.update({
+                "enabled": True,
+                "mode": mode,
+                "amplitude": amplitude,
+                "mute_output": bool(mute_output),
+                "pause_on_real_audio": bool(pause_on_real_audio),
+                "idle_timeout": idle_timeout,
+                "max_queue_chunks": max_queue_chunks,
+            })
+            if self._fake_mouth_thread is not None and self._fake_mouth_thread.is_alive():
+                logger.info("fake mouth motion updated sessionid=%s config=%s", self.sessionid, self._fake_mouth_config)
+                return self.fake_mouth_motion_status()
+
+            self._fake_mouth_stop_event = Event()
+            self._fake_mouth_thread = Thread(
+                name=f"fake-mouth-{self.sessionid}",
+                target=self._fake_mouth_loop,
+                daemon=True,
+            )
+            self._fake_mouth_thread.start()
+            logger.info("fake mouth motion started sessionid=%s config=%s", self.sessionid, self._fake_mouth_config)
+            return self.fake_mouth_motion_status()
+
+    def stop_fake_mouth_motion(self) -> dict:
+        thread = None
+        stop_event = None
+        with self._fake_mouth_lock:
+            self._fake_mouth_config["enabled"] = False
+            thread = self._fake_mouth_thread
+            stop_event = self._fake_mouth_stop_event
+            if stop_event is not None:
+                stop_event.set()
+
+        if thread is not None and thread.is_alive() and thread is not current_thread():
+            thread.join(timeout=1.0)
+
+        with self._fake_mouth_lock:
+            if self._fake_mouth_thread is thread:
+                self._fake_mouth_thread = None
+                self._fake_mouth_stop_event = None
+        logger.info("fake mouth motion stopped sessionid=%s", self.sessionid)
+        return self.fake_mouth_motion_status()
+
+    def fake_mouth_motion_status(self) -> dict:
+        with self._fake_mouth_lock:
+            thread = self._fake_mouth_thread
+            config = dict(self._fake_mouth_config)
+        running = bool(config.get("enabled")) and thread is not None and thread.is_alive()
+        config["enabled"] = running
+        config["sessionid"] = self.sessionid
+        return config
+
+    def _fake_mouth_loop(self):
+        rng = np.random.default_rng()
+        state = {
+            "sample_index": 0,
+            "chunks_until_change": 0,
+            "envelope": 0.6,
+            "freqs": np.array([180.0, 520.0, 1180.0], dtype=np.float32),
+        }
+        chunk_interval = self.chunk / float(self.sample_rate)
+        next_at = time.perf_counter()
+        while True:
+            with self._fake_mouth_lock:
+                stop_event = self._fake_mouth_stop_event
+                config = dict(self._fake_mouth_config)
+            if stop_event is None or stop_event.is_set() or not config.get("enabled"):
+                break
+
+            now = time.perf_counter()
+            recent_real_audio = (
+                bool(config.get("pause_on_real_audio", True))
+                and self._last_real_audio_at
+                and now - self._last_real_audio_at < float(config.get("idle_timeout", 0.35))
+            )
+            queue_busy = False
+            if hasattr(self, "asr") and hasattr(self.asr, "queue"):
+                queue_busy = self.asr.queue.qsize() >= int(config.get("max_queue_chunks", 1))
+
+            if not recent_real_audio and not queue_busy:
+                chunk = self._make_fake_mouth_chunk(rng, state, config)
+                self.put_audio_frame(chunk, {
+                    "_fake_mouth": True,
+                    "_mute_output_audio": bool(config.get("mute_output", True)),
+                    "source": "fake_mouth",
+                })
+
+            next_at += chunk_interval
+            sleep_seconds = next_at - time.perf_counter()
+            if sleep_seconds < 0:
+                next_at = time.perf_counter()
+                sleep_seconds = chunk_interval
+            if stop_event.wait(timeout=sleep_seconds):
+                break
+        logger.info("fake mouth motion thread exit sessionid=%s", self.sessionid)
+
+    def _make_fake_mouth_chunk(self, rng, state: dict, config: dict) -> NDArray[np.float32]:
+        mode = str(config.get("mode", "random"))
+        amplitude = float(config.get("amplitude", 0.16))
+        if state["chunks_until_change"] <= 0:
+            state["chunks_until_change"] = int(rng.integers(4, 14))
+            state["envelope"] = float(rng.uniform(0.35, 1.0))
+            state["freqs"] = np.array([
+                rng.uniform(120.0, 260.0),
+                rng.uniform(420.0, 820.0),
+                rng.uniform(900.0, 1800.0),
+            ], dtype=np.float32)
+        state["chunks_until_change"] -= 1
+
+        t = (np.arange(self.chunk, dtype=np.float32) + state["sample_index"]) / float(self.sample_rate)
+        state["sample_index"] += self.chunk
+
+        if mode == "noise":
+            signal = rng.normal(0.0, 0.55, self.chunk).astype(np.float32)
+        else:
+            freqs = state["freqs"]
+            signal = (
+                0.60 * np.sin(2 * np.pi * freqs[0] * t)
+                + 0.28 * np.sin(2 * np.pi * freqs[1] * t)
+                + 0.12 * np.sin(2 * np.pi * freqs[2] * t)
+            ).astype(np.float32)
+            if mode == "random":
+                signal += rng.normal(0.0, 0.05, self.chunk).astype(np.float32)
+
+        fade = np.sin(np.linspace(0, np.pi, self.chunk, dtype=np.float32))
+        signal = signal * float(state["envelope"]) * fade * amplitude
+        return np.clip(signal, -1.0, 1.0).astype(np.float32)
     
     def __loadcustom(self):
         if not hasattr(self.opt, 'customopt') or not self.opt.customopt:
@@ -500,9 +672,13 @@ class BaseAvatar:
             for audio_frame in audio_frames:
                 #frame,type,eventpoint = audio_frame
                 frame = (audio_frame.data * 32767).astype(np.int16)
+                eventpoint = audio_frame.userdata
+                if isinstance(eventpoint, dict) and eventpoint.get("_mute_output_audio"):
+                    frame = np.zeros_like(frame)
+                    eventpoint = None
 
                 # 使用统一输出接口推送音频帧
-                self.output.push_audio_frame(frame, audio_frame.userdata)
+                self.output.push_audio_frame(frame, eventpoint)
                 self.record_audio_data(frame)
                 
             # if self.opt.transport == 'virtualcam' and hasattr(self.output, '_cam') and self.output._cam:
@@ -563,6 +739,7 @@ class BaseAvatar:
                 logger.debug('sleep qsize=%d', buffer_size)
                 time.sleep(0.04 * buffer_size * 0.8)
         logger.info('baseavatar render thread stop')
+        self.stop_fake_mouth_motion()
 
         infer_quit_event.set()
         infer_thread.join()
