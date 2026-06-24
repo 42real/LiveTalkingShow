@@ -2,6 +2,13 @@
 
 本文只写当前数字人接入方案中各模块对外暴露的接口。实现内部函数、LiveTalking 原项目 legacy 路由、avatar 制作后台接口、测试客户端接口不纳入本文。
 
+接口状态分两类：
+
+| 状态 | 含义 |
+| --- | --- |
+| 已实现 | 当前代码已有路由，可以按本文调用。 |
+| 待实现 | 规划接口，当前代码还没有路由，不能直接调用。 |
+
 当前模块：
 
 | 模块 | 默认地址 | 说明 |
@@ -10,9 +17,78 @@
 | ppt-ctrl | `http://localhost:8010` | 控制 PPT，提供浏览器叠加页。 |
 | TTS / tts-seed / robot-tts | `http://localhost:8036` | 文本转语音，并把 PCM 推到 LiveTalking。 |
 
+## 当前已实现接口总览
+
+### LiveTalking
+
+| 方法 | 路径 | 调用方 | 当前用途 |
+| --- | --- | --- | --- |
+| `GET` | `/alpha/input/audio` | TTS 服务 | WebSocket，推送 PCM 音频驱动嘴型。 |
+| `POST` | `/alpha/webrtc/packed_offer` | 浏览器叠加页 | 获取 packed color+alpha WebRTC 输出。 |
+| `POST` | `/alpha/session` | 控制端 / 运维 | 创建或复用数字人 session。 |
+| `POST` | `/alpha/close` | 控制端 / 运维 | 关闭数字人 session。 |
+| `POST` | `/interrupt_talk` | 控制端 / 运维 | 中断当前说话队列。 |
+| `GET` | `/api/admin/sessions` | 运维 / 调试 | 查询 session、说话状态、动作缓存。 |
+| `GET` | `/api/admin/config` | 运维 / 调试 | 查询 LiveTalking 启动配置。 |
+| `GET` | `/motion/clips` | 动作编排端 / 运维 | 查询 speaking/idle 动作素材。 |
+| `POST` | `/motion/select` | 动作编排端 / 运维 | 切换 speaking/idle 动作素材。 |
+| `GET/POST` | `/alpha/mouth_motion` | 联调工具 | 伪音频动嘴开关。 |
+| `POST` | `/alpha/speak` | 联调工具 | 文本朗读联调。 |
+
+### ppt-ctrl
+
+| 方法 | 路径 | 调用方 | 当前用途 |
+| --- | --- | --- | --- |
+| `GET` | `/health` | 运维 / 控制端 | 服务存活检查。 |
+| `GET` | `/status` | Orchestrator / 控制端 | 查询 PPT 状态。 |
+| `POST` | `/open` | Orchestrator / 控制端 | 打开 PPT 并进入放映。 |
+| `POST` | `/close` | Orchestrator / 控制端 | 关闭 PPT。 |
+| `POST` | `/next` | Orchestrator / 控制端 | 下一页。 |
+| `POST` | `/prev` | Orchestrator / 控制端 | 上一页。 |
+| `POST` | `/goto` | Orchestrator / 控制端 | 跳转到指定页。 |
+| `GET` | `/classroom-overlay` | 浏览器 / 投屏端 | PPT + 数字人浏览器叠加页。 |
+| `GET/POST/...` | `/selkies`、`/selkies/{path}` | 浏览器叠加页 | Selkies HTTP 代理。 |
+| `WS` | `/selkies/websockets` | 浏览器叠加页 | Selkies WebSocket 代理。 |
+| `GET/POST/...` | `/livetalking`、`/livetalking/{path}` | 浏览器叠加页 | LiveTalking HTTP 代理。 |
+| `WS` | `/livetalking/{path}` | 浏览器叠加页 / TTS 代理场景 | LiveTalking WebSocket 代理。 |
+| `POST` | `/insert` | 控制端 | 插入图片。 |
+| `POST` | `/insert-base64` | 控制端 | 插入 base64 图片。 |
+| `POST` | `/insert-text` | 控制端 | 插入文本页。 |
+| `POST` | `/subtitle/show` | 控制端 | 显示字幕。 |
+| `POST` | `/subtitle/clear` | 控制端 | 清除字幕。 |
+| `GET` | `/subtitle/status` | 控制端 | 查询字幕状态。 |
+
+### TTS / tts-seed / robot-tts
+
+| 方法 | 路径 | 调用方 | 当前用途 |
+| --- | --- | --- | --- |
+| `POST` | `/tts/task/start` | Orchestrator / 控制端 | 发起 TTS 任务，并将音频推到 `target_hardware`。 |
+
+## 待实现接口总览
+
+以下接口计划由 `ppt-ctrl` 对外暴露。它们用于让 `ppt-ctrl` 从“只控制 PPT”升级为“控制 PPT + 管理数字人显示状态”。当前代码还没有这些路由。
+
+| 方法 | 路径 | 调用方 | 规划用途 |
+| --- | --- | --- | --- |
+| `POST` | `/digital-human/show` | Orchestrator / 控制端 | 显示数字人，创建或复用 session，返回叠加页地址和音频输入地址。 |
+| `POST` | `/digital-human/hide` | Orchestrator / 控制端 | 隐藏数字人，可选择是否关闭 session。 |
+| `POST` | `/digital-human/layout` | Orchestrator / 控制端 | 设置数字人位置、尺寸、缩放和播放选项。 |
+| `GET` | `/digital-human/status` | Orchestrator / 控制端 | 查询数字人显示状态、布局、浏览器连接状态和音频输入地址。 |
+
+待实现后，上层推荐调用边界：
+
+```text
+Orchestrator -> ppt-ctrl /digital-human/show
+ppt-ctrl     -> LiveTalking /alpha/session
+ppt-ctrl     -> Orchestrator 返回 overlay_url + audio_input_ws
+Orchestrator -> TTS /tts/task/start target_hardware=audio_input_ws
+TTS          -> LiveTalking /alpha/input/audio
+浏览器        -> overlay_url
+```
+
 ## 1. LiveTalking 对外接口
 
-### 1.1 接口清单
+### 1.1 已实现接口清单
 
 | 方法 | 路径 | 状态 | 调用方 | 用途 |
 | --- | --- | --- | --- | --- |
@@ -392,7 +468,7 @@ Query：
 
 ## 2. ppt-ctrl 对外接口
 
-### 2.1 接口清单
+### 2.1 已实现接口清单
 
 | 方法 | 路径 | 状态 | 调用方 | 用途 |
 | --- | --- | --- | --- | --- |
@@ -528,16 +604,24 @@ TTS 服务不是 LiveTalking 的一部分，但当前链路要求它支持 robot
 
 当前 `ppt-ctrl` 还没有 `/digital-human/*` 路由。升级后由 `ppt-ctrl` 对外暴露数字人显示控制接口，统一管理显示状态、布局、LiveTalking session 和音频输入地址。
 
-### 4.1 接口清单
+这组接口属于 `ppt-ctrl`，不是 LiveTalking 接口。LiveTalking 继续只负责音频输入、session、数字人推理和 WebRTC 输出；`ppt-ctrl` 负责把这些能力包装成上层更好用的显示控制接口。
+
+### 4.1 待实现接口清单
 
 | 方法 | 路径 | 状态 | 调用方 | 用途 |
 | --- | --- | --- | --- | --- |
-| `POST` | `/digital-human/show` | 待实现 | Orchestrator / 控制端 | 显示数字人，返回叠加页地址和音频输入地址。 |
-| `POST` | `/digital-human/hide` | 待实现 | Orchestrator / 控制端 | 隐藏数字人。 |
+| `POST` | `/digital-human/show` | 待实现 | Orchestrator / 控制端 | 显示数字人，创建或复用 session，返回叠加页地址和音频输入地址。 |
+| `POST` | `/digital-human/hide` | 待实现 | Orchestrator / 控制端 | 隐藏数字人，可选择是否关闭 session。 |
 | `POST` | `/digital-human/layout` | 待实现 | Orchestrator / 控制端 | 设置数字人位置、尺寸、缩放和播放选项。 |
-| `GET` | `/digital-human/status` | 待实现 | Orchestrator / 控制端 | 查询数字人显示状态。 |
+| `GET` | `/digital-human/status` | 待实现 | Orchestrator / 控制端 | 查询数字人显示状态、布局、浏览器连接状态和音频输入地址。 |
 
 ### 4.2 `POST /digital-human/show`
+
+显示数字人。该接口应完成三件事：
+
+1. 创建或复用 LiveTalking alpha session。
+2. 生成浏览器显示页 `overlay_url`。
+3. 生成给 TTS 使用的 `audio_input_ws`。
 
 请求：
 
@@ -564,6 +648,18 @@ TTS 服务不是 LiveTalking 的一部分，但当前链路要求它支持 robot
 }
 ```
 
+字段：
+
+| 字段 | 类型 | 必填 | 默认 | 说明 |
+| --- | --- | --- | --- | --- |
+| `avatar_id` | string | 否 | LiveTalking 当前启动 avatar | 期望使用的数字人。若运行期不支持切换，可只用于状态记录。 |
+| `sessionid` | string | 否 | 空 | 指定 LiveTalking session；为空时创建或复用默认 session。 |
+| `reuse` | bool | 否 | `true` | 是否复用已有 session。 |
+| `autoconnect` | bool | 否 | `true` | 叠加页打开后是否自动连接 LiveTalking。 |
+| `readonly` | bool | 否 | `true` | PPT 桌面是否只读，避免前台鼠标误操作 PPT。 |
+| `layout` | object | 否 | 默认布局 | 数字人在浏览器页面内的位置、尺寸和缩放。 |
+| `video` | object | 否 | 默认视频参数 | LiveTalking WebRTC 输出参数和浏览器音频播放选项。 |
+
 响应：
 
 ```json
@@ -588,7 +684,20 @@ TTS 服务不是 LiveTalking 的一部分，但当前链路要求它支持 robot
 }
 ```
 
+响应字段：
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `success` | bool | 是否成功。 |
+| `sessionid` | string | LiveTalking session ID。 |
+| `overlay_url` | string | 浏览器或投屏端打开的叠加页地址。 |
+| `audio_input_ws` | string | TTS 推 PCM 音频用的 WebSocket 地址。 |
+| `layout` | object | 当前数字人显示布局。 |
+| `video` | object | 当前数字人视频和音频播放参数。 |
+
 ### 4.3 `POST /digital-human/hide`
+
+隐藏数字人显示层。若实现了页面控制通道，应通知已打开的 `/classroom-overlay` 页面隐藏数字人；否则只更新服务端期望状态，页面刷新或重新打开后生效。
 
 请求：
 
@@ -598,6 +707,13 @@ TTS 服务不是 LiveTalking 的一部分，但当前链路要求它支持 robot
   "close_session": false
 }
 ```
+
+字段：
+
+| 字段 | 类型 | 必填 | 默认 | 说明 |
+| --- | --- | --- | --- | --- |
+| `sessionid` | string | 否 | 当前显示 session | 要隐藏的数字人 session。 |
+| `close_session` | bool | 否 | `false` | 是否同时关闭 LiveTalking session。 |
 
 响应：
 
@@ -610,6 +726,8 @@ TTS 服务不是 LiveTalking 的一部分，但当前链路要求它支持 robot
 ```
 
 ### 4.4 `POST /digital-human/layout`
+
+设置数字人在浏览器叠加页中的显示位置、尺寸和缩放。该接口只控制显示端布局，不改变 LiveTalking 推理分辨率；推理输出大小仍由 LiveTalking 和 `/alpha/webrtc/packed_offer` 的 `max_width/max_height/fps` 控制。
 
 请求：
 
@@ -638,6 +756,8 @@ TTS 服务不是 LiveTalking 的一部分，但当前链路要求它支持 robot
 | `play_audio` | bool | 否 | 浏览器是否播放 WebRTC audio track。 |
 
 ### 4.5 `GET /digital-human/status`
+
+查询 `ppt-ctrl` 维护的数字人显示状态。`browser_connected` 需要页面心跳、SSE 或 WebSocket 控制通道支持；如果没有实现页面回传，可以返回 `false` 或省略该字段。
 
 响应：
 

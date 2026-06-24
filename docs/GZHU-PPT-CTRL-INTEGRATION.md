@@ -175,22 +175,68 @@ target_hardware = ws://<livetalking-host>:8050/alpha/input/audio?sessionid=<sess
 | `POST` | `/digital-human/layout` | 待实现 | 设置数字人的位置、尺寸、缩放和播放选项。 |
 | `GET` | `/digital-human/status` | 待实现 | 查询数字人显示状态、布局、浏览器连接状态。 |
 
-目标调用关系：
+待实现版本架构数据流：
 
 ```mermaid
 flowchart LR
-  O["Orchestrator"]
-  P["ppt-ctrl"]
-  T["TTS"]
-  L["LiveTalking"]
-  B["浏览器 / 投屏端"]
+  O["Orchestrator<br/>业务编排"]
+  P["ppt-ctrl<br/>PPT 控制 + 数字人显示控制"]
+  T["tts-seed / robot-tts<br/>TTS 服务"]
+  L["LiveTalking<br/>数字人推理服务"]
+  B["浏览器 / 投屏端<br/>classroom-overlay"]
+  SK["Selkies<br/>PPT 桌面输出"]
+  LO["LibreOffice / UNO<br/>PPT 放映"]
 
-  O -- "REST<br/>/digital-human/show" --> P
+  O -- "REST<br/>PPT 控制接口" --> P
+  O -- "REST<br/>/digital-human/show / layout / hide / status" --> P
+  P -- "UNO 控制" --> LO
+  LO -- "放映画面" --> SK
+  B -- "GET<br/>overlay_url" --> P
+  B -- "页面内加载<br/>/selkies/*" --> P
+  P -- "代理" --> SK
+
+  P -- "内部调用<br/>/alpha/session" --> L
   P -- "返回<br/>overlay_url + audio_input_ws" --> O
   O -- "REST<br/>/tts/task/start<br/>target_hardware=audio_input_ws" --> T
-  T -- "WebSocket<br/>PCM16" --> L
-  B -- "GET<br/>overlay_url" --> P
-  B -- "WebRTC offer<br/>经 /livetalking 代理" --> L
+  T -- "WebSocket<br/>PCM16 mono 16kHz<br/>/alpha/input/audio" --> L
+  B -- "页面内连接<br/>/livetalking/alpha/webrtc/packed_offer" --> P
+  P -- "代理<br/>/alpha/webrtc/packed_offer" --> L
+  L -- "WebRTC<br/>packed color+alpha + audio" --> B
+```
+
+目标调用关系说明：
+
+`/digital-human/show` 的核心作用不是直接播放声音或生成画面，而是让 `ppt-ctrl` 准备好数字人显示会话，并返回两个后续要用的地址：
+
+| 返回字段 | 给谁用 | 用途 |
+| --- | --- | --- |
+| `overlay_url` | 浏览器 / 投屏端 | 打开 PPT + 数字人叠加页。 |
+| `audio_input_ws` | Orchestrator 转交给 TTS | TTS 把 PCM 音频推到这个 WebSocket，驱动数字人说话。 |
+
+时序如下：
+
+```mermaid
+sequenceDiagram
+  participant O as Orchestrator
+  participant P as ppt-ctrl
+  participant B as 浏览器/投屏端
+  participant T as TTS
+  participant L as LiveTalking
+
+  O->>P: POST /digital-human/show
+  P->>L: POST /alpha/session 创建或复用 session
+  L-->>P: sessionid
+  P-->>O: overlay_url + audio_input_ws + sessionid
+
+  B->>P: GET overlay_url
+  P-->>B: /classroom-overlay 页面
+  B->>P: POST /livetalking/alpha/webrtc/packed_offer
+  P->>L: POST /alpha/webrtc/packed_offer
+  L-->>B: WebRTC packed color+alpha + audio
+
+  O->>T: POST /tts/task/start target_hardware=audio_input_ws
+  T->>L: WebSocket /alpha/input/audio PCM16 mono 16kHz
+  L-->>B: 数字人画面和 audio track 更新
 ```
 
 这个边界下，Orchestrator 只调用 ppt-ctrl 和 TTS；LiveTalking session 由 ppt-ctrl 管理。
