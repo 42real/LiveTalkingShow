@@ -1,24 +1,24 @@
 # LiveTalking
 
-LiveTalking 是实时数字人服务：接收文字或 PCM 音频流，驱动 avatar 生成说话画面，并输出给 Web、overlay 或 PPT 桌面容器显示。
+LiveTalking 是实时数字人服务：接收文字或 PCM 音频流，驱动 avatar 生成说话画面，并通过浏览器叠加页显示到 PPT 画面上方。
 
 当前生产主链路：
 
 ```text
 robottts / tts-seed 兼容 TTS
   -> LiveTalking /alpha/input/audio
-  -> LiveTalking /alpha/ws 透明视频帧
-  -> ppt-ctrl 桌面容器内 overlay
-  -> Selkies 远程桌面显示 PPT + 数字人
+  -> LiveTalking /alpha/webrtc/packed_offer
+  -> ppt-ctrl /classroom-overlay
+  -> 浏览器显示 PPT + 透明数字人
 ```
 
 ## 先看哪份文档
 
 | 文档 | 用途 |
 | --- | --- |
-| [docs/PRODUCTION-DEPLOYMENT.md](docs/PRODUCTION-DEPLOYMENT.md) | 首次部署、日常启动、端口修改、PPT 桌面容器接入和排障。 |
+| [docs/PRODUCTION-DEPLOYMENT.md](docs/PRODUCTION-DEPLOYMENT.md) | 首次部署、日常启动、端口修改、浏览器叠加页接入和排障。 |
 | [README-LOCAL.md](README-LOCAL.md) | 本地研发、模型下载、avatar 制作、测试客户端入口。 |
-| [docs/DIGITAL-HUMAN-EXTERNAL-API.md](docs/DIGITAL-HUMAN-EXTERNAL-API.md) | 外部模块接入 LiveTalking、TTS、overlay 时需要的接口。 |
+| [docs/DIGITAL-HUMAN-EXTERNAL-API.md](docs/DIGITAL-HUMAN-EXTERNAL-API.md) | 外部模块接入 LiveTalking、TTS、浏览器叠加页时需要的接口。 |
 | [docs/SPEAKING-MOTION-CLIPS.md](docs/SPEAKING-MOTION-CLIPS.md) | 多动作 avatar 的素材要求、制作命令和动作配置。 |
 | [testclient/README.md](testclient/README.md) | 独立测试 TTS、Web 测试页和本机 overlay。 |
 
@@ -53,8 +53,7 @@ cp .env.example .env
 
 - `wav2lip`、`musetalk`、`ultralight` avatar 运行。
 - 外部 TTS 通过 `/alpha/input/audio` 推 PCM 音频流驱动嘴型。
-- `/alpha/ws` 输出 RGBA 透明视频帧，用于桌面 overlay。
-- `/alpha/webrtc/packed_offer` 输出 packed alpha WebRTC，用于浏览器预览。
+- `/alpha/webrtc/packed_offer` 输出 packed alpha WebRTC，用于浏览器叠加页透明显示。
 - 支持 avatar-local 多动作格式，按 `idle`、`speaking` 状态轮换动作。
 
 ## 资产边界
