@@ -116,6 +116,13 @@ def _apply_env_default(name: str, default: Any) -> None:
 _CONFIG = _load_config()
 _apply_env_default("HF_ENDPOINT", _deep_get(_CONFIG, ["runtime", "hf_endpoint"], "https://hf-mirror.com"))
 _apply_env_default("TTS_SERVER_URL", _deep_get(_CONFIG, ["tts", "server_url"], "http://127.0.0.1:8036"))
+_apply_env_default("LIVETALKING_PACKED_AVATAR", _deep_get(_CONFIG, ["runtime_assets", "packed_avatar"], False))
+_apply_env_default("LIVETALKING_PACKED_MOTION", _deep_get(_CONFIG, ["runtime_assets", "packed_motion"], False))
+_apply_env_default("LIVETALKING_PACKED_LOAD_MODE", _deep_get(_CONFIG, ["runtime_assets", "packed_load_mode"], "memmap"))
+_apply_env_default("LIVETALKING_MOTION_CACHE_CLIPS", _deep_get(_CONFIG, ["runtime_assets", "motion_cache_clips"], 4))
+_apply_env_default("LIVETALKING_MOTION_PRELOAD", _deep_get(_CONFIG, ["runtime_assets", "motion_preload"], False))
+_apply_env_default("LIVETALKING_MOTION_PREFETCH", _deep_get(_CONFIG, ["runtime_assets", "motion_prefetch"], False))
+_apply_env_default("LIVETALKING_MOTION_PRELOAD_CLIPS", _deep_get(_CONFIG, ["runtime_assets", "motion_preload_clips"], 4))
 
 
 def parse_args():

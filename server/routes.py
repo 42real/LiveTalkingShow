@@ -1047,6 +1047,8 @@ async def admin_sessions(request):
                     })
                 if hasattr(avatar_session, "fake_mouth_motion_status"):
                     s_data["fake_mouth_motion"] = avatar_session.fake_mouth_motion_status()
+                if hasattr(avatar_session, "motion_cache_stats"):
+                    s_data["motion_cache"] = avatar_session.motion_cache_stats()
                 sessions_info.append(s_data)
         return json_ok(data={"sessions": sessions_info})
     except Exception as e:

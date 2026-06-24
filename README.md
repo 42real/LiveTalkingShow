@@ -1,25 +1,28 @@
 # LiveTalking
 
-LiveTalking 是实时数字人服务：输入文字或音频，驱动 avatar 生成说话视频，可通过 WebRTC、alpha WebSocket、RTMP 或虚拟摄像头输出。
+LiveTalking 是实时数字人服务：接收文字或 PCM 音频流，驱动 avatar 生成说话画面，并输出给 Web、overlay 或 PPT 桌面容器显示。
 
-当前交接主链路：
+当前生产主链路：
 
 ```text
-robottts 兼容 TTS
-  -> LiveTalking wav2lip/musetalk/ultralight 推理
-  -> /alpha/ws 视频输出
-  -> Web 测试页或 Electron 透明 overlay 显示
+robottts / tts-seed 兼容 TTS
+  -> LiveTalking /alpha/input/audio
+  -> LiveTalking /alpha/ws 透明视频帧
+  -> ppt-ctrl 桌面容器内 overlay
+  -> Selkies 远程桌面显示 PPT + 数字人
 ```
 
-## 快速入口
+## 先看哪份文档
 
-| 文档 | 内容 |
+| 文档 | 用途 |
 | --- | --- |
-| [README-LOCAL.md](README-LOCAL.md) | 部署、配置、模型下载、avatar 制作、测试和排错。 |
-| [docs/API-PROTOCOL.md](docs/API-PROTOCOL.md) | LiveTalking、alpha stream、WebRTC、robottts 的接口协议。 |
-| [testclient/README.md](testclient/README.md) | 测试 TTS、Web 测试页、Electron overlay 的使用说明。 |
+| [docs/PRODUCTION-DEPLOYMENT.md](docs/PRODUCTION-DEPLOYMENT.md) | 首次部署、日常启动、端口修改、PPT 桌面容器接入和排障。 |
+| [README-LOCAL.md](README-LOCAL.md) | 本地研发、模型下载、avatar 制作、测试客户端入口。 |
+| [docs/DIGITAL-HUMAN-EXTERNAL-API.md](docs/DIGITAL-HUMAN-EXTERNAL-API.md) | 外部模块接入 LiveTalking、TTS、overlay 时需要的接口。 |
+| [docs/SPEAKING-MOTION-CLIPS.md](docs/SPEAKING-MOTION-CLIPS.md) | 多动作 avatar 的素材要求、制作命令和动作配置。 |
+| [testclient/README.md](testclient/README.md) | 独立测试 TTS、Web 测试页和本机 overlay。 |
 
-## 最小启动
+## 最小本地启动
 
 ```bash
 cd /path/to/LiveTalking
@@ -29,14 +32,13 @@ HF_ENDPOINT=https://hf-mirror.com ./scripts/download-models.sh wav2lip-demo
 ./entrypoint.sh
 ```
 
-本地测试 TTS 和显示端：
+本地测试 TTS 和 Web 页：
 
 ```bash
 cd /path/to/LiveTalking/testclient
 cp .env.example .env
 ./start-tts.sh
 ./start-web.sh
-./start-overlay.sh
 ```
 
 默认端口：
@@ -50,27 +52,20 @@ cp .env.example .env
 ## 核心能力
 
 - `wav2lip`、`musetalk`、`ultralight` avatar 运行。
-- `robottts` 兼容外部 TTS 接入。
-- `/alpha/speak` 文本驱动。
-- `/alpha/input/audio` 外部 PCM 音频流驱动。
-- `/alpha/ws` RGBA/JPEG/PNG/WebP 视频帧输出。
-- Electron 透明置顶 overlay。
-- avatar 制作任务接口和命令行制作工具。
+- 外部 TTS 通过 `/alpha/input/audio` 推 PCM 音频流驱动嘴型。
+- `/alpha/ws` 输出 RGBA 透明视频帧，用于桌面 overlay。
+- `/alpha/webrtc/packed_offer` 输出 packed alpha WebRTC，用于浏览器预览。
+- 支持 avatar-local 多动作格式，按 `idle`、`speaking` 状态轮换动作。
 
 ## 资产边界
 
-代码进 Git；运行资产单独准备：
+代码进 Git；运行资产和本机配置不提交：
 
 ```text
 models/*
 data/avatars/*
 .env
 logs/
+tmp/
 testclient/**/node_modules/
-```
-
-默认示例资产可通过：
-
-```bash
-HF_ENDPOINT=https://hf-mirror.com ./scripts/download-models.sh wav2lip-demo
 ```

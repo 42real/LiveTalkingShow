@@ -296,6 +296,7 @@ uv run --python .venv/bin/python python tools/build_speaking_motion_clip.py \
 | `--ffmpeg-path` | 路径 | FFmpeg 可执行文件路径。 |
 | `--nosmooth` | 开关 | 关闭人脸框平滑。 |
 | `--no-loop` | 开关 | 制作时不强制处理首尾循环。 |
+| `--pack-runtime` | 开关 | 制作完成后额外生成 `packed/frames.npy` 和 `packed/faces.npy`，用于减少运行时 PNG 解码卡顿。 |
 | `--overwrite` | 开关 | 覆盖同名素材。 |
 
 ## 批量制作
@@ -313,6 +314,7 @@ defaults:
   face_det_batch_size: 8
   use_ffmpeg_cut: true
   switch_at_boundary: true
+  pack_runtime: false
   overwrite: false
 
 clips:
@@ -418,6 +420,58 @@ curl -X POST "http://127.0.0.1:8050/motion/select" \
 | `weighted_no_repeat` | 默认值，按权重随机并尽量不连续重复。 |
 
 选择策略只决定“下一段播放哪个素材”，不决定“素材怎么播放”。素材正放、倒放、正放再倒放由 `play_mode` 控制。也就是说，`weighted_no_repeat` 配合 `play_mode=pingpong` 时，系统仍然会对每个被选中的素材正放再倒放；如果要禁用倒放，把对应素材的 `play_mode` 设为 `forward`。
+
+## 运行时加载优化
+
+动作素材默认以 PNG 形式保存，部署简单、体积相对可控。缺点是第一次切换到某个尚未缓存的动作时，需要把 `full_imgs/` 和 `face_imgs/` 解码成内存数组；高清 alpha 素材较多时，这一步会造成短暂卡顿。
+
+当前 Wav2Lip 动作系统支持三类优化，默认都关闭：
+
+| 优化 | 配置 | 作用 | 代价 |
+| --- | --- | --- | --- |
+| packed runtime | `LIVETALKING_PACKED_AVATAR=1`、`LIVETALKING_PACKED_MOTION=1` | 优先读取 `packed/frames.npy`、`packed/faces.npy`，减少 PNG 解码。 | `.npy` 不是压缩格式，磁盘占用可能明显变大。 |
+| memmap/ram 加载 | `LIVETALKING_PACKED_LOAD_MODE=memmap/ram` | `memmap` 启动快、内存低；`ram` 切换更稳。 | `ram` 会增加启动时间和内存占用。 |
+| 动作缓存/预加载/预取 | `LIVETALKING_MOTION_CACHE_CLIPS`、`LIVETALKING_MOTION_PRELOAD`、`LIVETALKING_MOTION_PREFETCH` | 避免同一动作反复加载，并可提前准备下一段候选动作。 | 缓存越大占内存越多；后台预加载会占用少量 I/O 和 CPU。 |
+
+当 `LIVETALKING_PACKED_MOTION=1` 时，后台预加载和预取只会处理已经有 packed 资产的动作素材。没有 packed 的动作仍然可以在真正播放时回退 PNG，但不会被后台线程提前解码，避免未打包素材抢占前台播放资源。
+
+给已有 avatar 或动作素材生成 packed：
+
+```bash
+uv run --python .venv/bin/python python tools/pack_motion_runtime.py --overwrite \
+  data/avatars/<avatar_id> \
+  data/avatars/<avatar_id>/motions/idle/<action_id> \
+  data/avatars/<avatar_id>/motions/speaking/<action_id>
+```
+
+运行时临时启用：
+
+```bash
+LIVETALKING_PACKED_AVATAR=1 \
+LIVETALKING_PACKED_MOTION=1 \
+LIVETALKING_PACKED_LOAD_MODE=memmap \
+LIVETALKING_MOTION_CACHE_CLIPS=4 \
+LIVETALKING_MOTION_PRELOAD=1 \
+LIVETALKING_MOTION_PREFETCH=1 \
+LIVETALKING_MOTION_PRELOAD_CLIPS=4 \
+AVATAR_ID=<avatar_id> ./entrypoint.sh
+```
+
+验证重点看日志：
+
+```text
+motion clip loaded action=... source=packed-memmap
+motion clip loaded action=... source=png
+alpha frame source jitter interval_ms=...
+```
+
+也可以查看管理接口：
+
+```bash
+curl http://127.0.0.1:8050/api/admin/sessions
+```
+
+返回里的 `motion_cache` 会显示缓存命中、加载次数和淘汰次数。若切换时仍看到 `source=png` 且加载耗时较长，说明该动作还没 packed 或还没被预加载。
 
 ## 音频和动作逻辑
 

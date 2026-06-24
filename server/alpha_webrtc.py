@@ -317,7 +317,10 @@ class PackedAlphaWebRTCPlayer(AlphaWebRTCPlayer):
         self._log_packed_video(frame, packed_frame)
 
     def get_buffer_size(self) -> int:
-        return self.__packed_video._queue.qsize()
+        packed_video = getattr(self, "_PackedAlphaWebRTCPlayer__packed_video", None)
+        if packed_video is None:
+            return 0
+        return packed_video._queue.qsize()
 
     def _log_packed_video(self, source_frame, packed_frame) -> None:
         now = time.perf_counter()

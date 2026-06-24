@@ -11,14 +11,14 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 #         frames.append(frame)
 #     return frames
 
-def read_imgs(img_list):
+def read_imgs(img_list, show_progress=True):
     def load_image(index, img_path):
         return index, cv2.imread(img_path, cv2.IMREAD_UNCHANGED)
 
     frames = [None] * len(img_list)  # Initialize a list with the same length as img_list
     with ThreadPoolExecutor() as executor:
         futures = {executor.submit(load_image, idx, img_path): idx for idx, img_path in enumerate(img_list)}
-        for future in tqdm(as_completed(futures), total=len(img_list)):
+        for future in tqdm(as_completed(futures), total=len(img_list), disable=not show_progress):
             idx, img = future.result()
             frames[idx] = img
     return frames

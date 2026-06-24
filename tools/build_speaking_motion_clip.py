@@ -528,6 +528,10 @@ def build_clip(args: argparse.Namespace) -> None:
         encoding="utf-8",
     )
     sync_avatar_motion_config(args, metadata)
+    if getattr(args, "pack_runtime", False):
+        from tools.pack_motion_runtime import pack_clip
+
+        pack_clip(target, overwrite=True)
 
     print(f"motion clip: {target}")
     print(f"frames: {len(frames)}")
@@ -568,6 +572,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--ffmpeg-path", default=DEFAULT_FFMPEG)
     parser.add_argument("--nosmooth", action="store_true")
     parser.add_argument("--no-loop", action="store_true")
+    parser.add_argument("--pack-runtime", action="store_true", help="Write packed/*.npy runtime files after PNG generation.")
     parser.add_argument("--overwrite", action="store_true")
     return parser.parse_args()
 

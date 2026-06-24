@@ -30,6 +30,7 @@ avatar:
   modelfile: ""
   customvideo_config: ""
 
+# 用于 LiveTalking 内部文字驱动时主动调用 TTS。生产主链路也可以只使用外部音频流输入。
 tts:
   # TTS 插件。交接主链路使用 robottts。
   provider: "robottts"
@@ -46,7 +47,9 @@ tts:
   robottts_receive_timeout: 1
 
 output:
-  # 输出方式：webrtc / rtmp / rtcpush / virtualcam。
+  # 原 LiveTalking 基础输出方式：webrtc / rtmp / rtcpush / virtualcam。
+  # 当前透明桌面数字人方案建议保持 webrtc；具体显示链路由 Web/overlay 客户端选择
+  # /alpha/ws 或 /alpha/webrtc/packed_offer。
   transport: "webrtc"
   # rtcpush 默认推流地址。
   push_url: "http://localhost:1985/rtc/v1/whip/?app=live&stream=livestream"
@@ -54,3 +57,24 @@ output:
   alpha_output: true
   # 输出链路性能日志间隔，单位秒；设为 0 可关闭。
   metrics_interval: 5
+
+runtime_assets:
+  # packed 是可选运行资产格式，不是压缩格式。
+  # 它会把 full_imgs/face_imgs 的多张帧堆成 .npy，减少 PNG 解码，
+  # 但 1080p/alpha 素材的磁盘占用通常会明显增大。
+
+  # 是否优先读取 avatar 根目录 packed/frames.npy 和 packed/faces.npy。
+  packed_avatar: false
+  # 是否优先读取 motion clip 目录 packed/frames.npy 和 packed/faces.npy。
+  packed_motion: false
+  # packed 加载方式：memmap 是按需映射读取 .npy，启动快、内存低；
+  # ram 是把 .npy 全量读入内存，切换稳但启动和内存占用更高。
+  packed_load_mode: "memmap"
+  # 动作 clip LRU 缓存数量。
+  motion_cache_clips: 4
+  # 启动后是否后台预加载候选动作。
+  motion_preload: false
+  # 原子动作播放时是否后台预取下一段候选动作。
+  motion_prefetch: false
+  # 最多预加载动作数。
+  motion_preload_clips: 4

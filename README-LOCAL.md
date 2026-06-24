@@ -1,79 +1,123 @@
-# LiveTalking 本地交接说明
+# LiveTalking 本地研发说明
 
-本文档是当前仓库的交接入口。运行规范使用 `uv`，配置优先级为：
+本文用于本地研发、调试、制作 avatar 和使用测试客户端。生产首次部署和日常启动见 [docs/PRODUCTION-DEPLOYMENT.md](docs/PRODUCTION-DEPLOYMENT.md)。
+
+配置优先级：
 
 ```text
 ENV > .env > config.yaml
 ```
 
-核心目标：用 LiveTalking 加载数字人 avatar，接入 `robottts` 兼容 TTS 或外部 PCM 音频流，输出可给 Web/overlay 显示的数字人视频。
-
-## 1. 链路
-
-```text
-TTS 服务，默认 8036
-  提供 robottts 兼容接口，输出 16kHz mono PCM16
-
-LiveTalking 主服务，默认 8050
-  加载 avatar 和 wav2lip/musetalk/ultralight
-  接收文字或外部音频
-  输出本机 overlay raw alpha 或远程 packed WebRTC 透明视频
-
-显示/测试端，Web 默认 8070，overlay 为本机 Electron
-  testclient/web 用来发文字、测接口、看视频
-  testclient/overlay 用来做透明置顶桌面数字人
-```
-
-两种输入方式：
-
-| 方式 | 调用入口 | 音频来源 | 适合场景 |
-| --- | --- | --- | --- |
-| 文本驱动 | `POST /alpha/speak` | LiveTalking 内部 `robottts` 插件连接 TTS `/tts/ws` | 控制端只想发文字。 |
-| 音频流驱动 | `POST /tts/task/start -> WS /alpha/input/audio` | 外部 TTS 主动推 PCM 给 LiveTalking | 业务系统已有 ASR/LLM/TTS 编排。 |
-
-显示输出统一走：
-
-```text
-WS /alpha/ws                     本机 overlay 视频，24 字节帧头 + raw BGRA/RGBA/JPEG/PNG/WebP payload
-WS /alpha/audio                  本机 overlay 音频，16kHz mono PCM16
-POST /alpha/webrtc/packed_offer  远程显示链路，WebRTC audio + packed video
-```
-
-完整协议见 [docs/API-PROTOCOL.md](docs/API-PROTOCOL.md)。
-
-## 2. 快速启动
-
-### 2.1 准备环境和默认模型
+## 1. 本地最小启动
 
 ```bash
 cd /path/to/LiveTalking
 uv sync --python 3.10 --inexact
 cp .env.example .env
 HF_ENDPOINT=https://hf-mirror.com ./scripts/download-models.sh wav2lip-demo
+./entrypoint.sh
 ```
 
-`wav2lip-demo` 会准备：
+检查：
 
-```text
-models/wav2lip.pth
-data/avatars/wav2lip_avatar_female_model/
+```bash
+curl http://127.0.0.1:8050/api/admin/config
+curl -X POST http://127.0.0.1:8050/alpha/session \
+  -H 'Content-Type: application/json' \
+  -d '{"reuse":true}'
 ```
 
-模型下载脚本：
+默认端口：
+
+| 服务 | 端口 |
+| --- | --- |
+| LiveTalking | `8050` |
+| 测试 TTS | `8036` |
+| Web 测试页 | `8070` |
+
+## 2. 模型和运行资产
+
+模型下载：
 
 | 命令 | 作用 |
 | --- | --- |
 | `./scripts/download-models.sh wav2lip-demo` | 下载 Wav2Lip checkpoint 和默认 avatar。 |
 | `./scripts/download-models.sh wav2lip` | 只下载 `models/wav2lip.pth`。 |
-| `./scripts/download-models.sh s3fd` | 下载 Wav2Lip 制作 avatar 需要的人脸检测模型。 |
+| `./scripts/download-models.sh s3fd` | 下载制作 Wav2Lip avatar 需要的人脸检测模型。 |
 | `./scripts/download-models.sh musetalk` | 下载 MuseTalk、VAE、Whisper、DWPose、FaceParsing 模型。 |
-| `./scripts/download-models.sh all` | 下载上述全部资产。 |
+| `./scripts/download-models.sh all` | 下载全部资产。 |
 
-所有 `data/avatars/*`、`models/*`、`.env`、日志和依赖目录都不提交到 Git。
+国内网络建议：
 
-### 2.2 启动测试 TTS
+```bash
+HF_ENDPOINT=https://hf-mirror.com ./scripts/download-models.sh wav2lip-demo
+```
 
-生产环境接真实 `robot-tts` 或同协议服务。本地测试可以用 `testclient/backend`：
+资产目录：
+
+```text
+models/                 模型 checkpoint
+data/avatars/           avatar 运行素材
+logs/                   运行日志
+tmp/                    临时测试产物
+```
+
+这些目录不提交到 Git。
+
+## 3. 配置
+
+`.env` 只放部署最常改的项；稳定策略和底层默认值放 `config.yaml`。
+
+常用 `.env`：
+
+```env
+LIVETALKING_HOST=0.0.0.0
+LIVETALKING_PORT=8050
+LIVETALKING_MODEL=wav2lip
+AVATAR_ID=wav2lip_avatar_female_model
+LIVETALKING_BATCH_SIZE=4
+LIVETALKING_ALPHA_OUTPUT=1
+LIVETALKING_TTS=robottts
+TTS_SERVER_URL=http://127.0.0.1:8036
+ROBOTTTS_MODE=instruct2
+```
+
+参数说明：
+
+| 变量 | 取值 | 说明 |
+| --- | --- | --- |
+| `LIVETALKING_PORT` | `1-65535` | LiveTalking HTTP/WebSocket 端口。 |
+| `LIVETALKING_MODEL` | `wav2lip` / `musetalk` / `ultralight` | 数字人后端模型。 |
+| `AVATAR_ID` | `data/avatars/` 下目录名 | 当前加载的 avatar。 |
+| `LIVETALKING_BATCH_SIZE` | `>=1`，常用 `1-8` | 小一些交互等待更短，大一些吞吐可能更高。 |
+| `LIVETALKING_ALPHA_OUTPUT` | bool | 开启 `/alpha/input/audio`、`/alpha/ws`、`/alpha/webrtc/packed_offer`。 |
+| `TTS_SERVER_URL` | `http/https` URL | `robottts` 兼容 TTS 服务地址。 |
+
+运行资产优化项通常放 `config.yaml`，需要临时测试时再用 ENV 覆盖：
+
+```env
+LIVETALKING_PACKED_AVATAR=0
+LIVETALKING_PACKED_MOTION=0
+LIVETALKING_MOTION_CACHE_CLIPS=12
+LIVETALKING_MOTION_PRELOAD=1
+LIVETALKING_MOTION_PRELOAD_CLIPS=12
+LIVETALKING_MOTION_PREFETCH=1
+```
+
+说明：
+
+| 项 | 效果 |
+| --- | --- |
+| 动作缓存/预加载/预取 | 减少状态切换时临时解码图片造成的卡顿，内存占用会增加。 |
+| packed `.npy` | 把 PNG 帧堆叠为 NumPy 数组，减少 PNG 解码，磁盘体积通常更大。 |
+| memmap | `.npy` 按需映射读取，启动快、内存低。 |
+| ram | `.npy` 全量读入内存，播放访问最稳。 |
+
+## 4. 测试客户端
+
+测试客户端在 `testclient/`，独立于 LiveTalking 主服务配置。详细说明见 [testclient/README.md](testclient/README.md)。
+
+启动测试 TTS：
 
 ```bash
 cd /path/to/LiveTalking/testclient
@@ -81,44 +125,9 @@ cp .env.example .env
 TEST_TTS_PROVIDER=edge ./start-tts.sh
 ```
 
-百炼 CosyVoice 测试：
+启动 Web 测试页：
 
 ```bash
-TEST_TTS_PROVIDER=bailian DASHSCOPE_API_KEY=你的Key ./start-tts.sh
-```
-
-检查：
-
-```bash
-curl http://127.0.0.1:8036/health
-curl http://127.0.0.1:8036/tts/voices
-```
-
-### 2.3 启动 LiveTalking
-
-```bash
-cd /path/to/LiveTalking
-./entrypoint.sh
-```
-
-默认 `.env.example` 已开启：
-
-```bash
-LIVETALKING_ALPHA_OUTPUT=1
-LIVETALKING_TTS=robottts
-TTS_SERVER_URL=http://127.0.0.1:8036
-```
-
-临时覆盖示例：
-
-```bash
-LIVETALKING_PORT=8051 AVATAR_ID=my_avatar ./entrypoint.sh
-```
-
-### 2.4 启动 Web 测试页
-
-```bash
-cd /path/to/LiveTalking/testclient
 ./start-web.sh
 ```
 
@@ -128,161 +137,31 @@ cd /path/to/LiveTalking/testclient
 http://127.0.0.1:8070
 ```
 
-Web 页可测试：
-
-- TTS `/health`、`/tts/voices`
-- `POST /alpha/speak`
-- `POST /tts/task/start -> WS /alpha/input/audio`
-- 默认 `POST /alpha/webrtc/packed_offer`，预览 WebRTC audio + packed alpha video
-- `VITE_ALPHA_OUTPUT=ws` 时可用 `WS /alpha/ws` 调试视频帧、尺寸、fps
-- `VITE_ALPHA_OUTPUT=ws` 时可用 `WS /alpha/audio` 调试音频播放
-
-### 2.5 启动桌面 overlay
+启动本机透明 overlay：
 
 ```bash
-cd /path/to/LiveTalking/testclient
 ./start-overlay.sh
 ```
 
-远程显示时改 LiveTalking 地址，并使用 packed WebRTC：
+测试客户端常用变量：
 
-```bash
-LIVETALKING_SERVER=http://<LiveTalking机器IP>:8050 \
-LIVETALKING_OUTPUT=webrtc-packed \
-./start-overlay.sh
-```
+| 变量 | 默认 | 说明 |
+| --- | --- | --- |
+| `TEST_TTS_PROVIDER` | `edge` | `edge` 或 `bailian`。 |
+| `TTS_SERVICE_PORT` | `8036` | 测试 TTS 端口。 |
+| `TEST_CLIENT_PORT` | `8070` | Web 测试页端口。 |
+| `VITE_LIVETALKING_URL` | `http://127.0.0.1:8050` | 浏览器访问 LiveTalking 的地址。 |
+| `VITE_ALPHA_INPUT_WS` | `ws://127.0.0.1:8050/alpha/input/audio` | TTS task 推音频目标。 |
+| `VITE_ALPHA_OUTPUT` | `webrtc-packed` | Web 视频预览链路。 |
+| `LIVETALKING_SERVER` | `http://127.0.0.1:8050` | overlay 连接的 LiveTalking 地址。 |
+| `LIVETALKING_OUTPUT` | `ws` | 本机 overlay 推荐 `ws`，远程显示可用 `webrtc-packed`。 |
+| `LIVETALKING_PLAY_AUDIO` | `0` | overlay 是否播放音频；通常关闭，避免重复声音。 |
 
-overlay 只负责显示，不负责文字输入，不直接连接 TTS。
+## 5. 输入和输出
 
-## 3. 从零部署到自己的 avatar
+### 5.1 文字驱动
 
-最短可执行流程：
-
-1. 准备环境和 demo 资产。
-
-```bash
-cd /path/to/LiveTalking
-uv sync --python 3.10 --inexact
-cp .env.example .env
-HF_ENDPOINT=https://hf-mirror.com ./scripts/download-models.sh wav2lip-demo
-```
-
-2. 先用 demo 跑通服务。
-
-```bash
-cd testclient
-cp .env.example .env
-./start-tts.sh
-```
-
-另开一个终端：
-
-```bash
-cd /path/to/LiveTalking
-./entrypoint.sh
-```
-
-再开 Web 测试页：
-
-```bash
-cd /path/to/LiveTalking/testclient
-./start-web.sh
-```
-
-浏览器访问 `http://127.0.0.1:8070`，确认 `health`、`alpha/speak`、视频预览正常。
-
-3. 制作自己的 Wav2Lip avatar。
-
-```bash
-cd /path/to/LiveTalking
-HF_ENDPOINT=https://hf-mirror.com ./scripts/download-models.sh s3fd
-uv run --python .venv/bin/python python -m avatars.wav2lip.genavatar \
-  --video_path /path/to/person.png \
-  --img_size 256 \
-  --avatar_id my_avatar
-```
-
-`--video_path` 可以是单张图片、PNG 序列目录或视频。透明显示建议用 RGBA PNG 或已抠好背景的 PNG 序列。
-如果跳过了 demo 下载，先分别执行 `./scripts/download-models.sh wav2lip` 和 `./scripts/download-models.sh s3fd`。
-
-4. 切换到自己的 avatar 启动。
-
-```bash
-AVATAR_ID=my_avatar ./entrypoint.sh
-```
-
-生成目录应为：
-
-```text
-data/avatars/my_avatar/
-  full_imgs/
-  face_imgs/
-  coords.pkl
-  metadata.json
-```
-
-5. 验证和排障。
-
-- Web 默认走 `/alpha/webrtc/packed_offer` 看远程显示效果。
-- 本机透明置顶运行 `cd testclient && ./start-overlay.sh`。
-- 远程 overlay 运行 `LIVETALKING_SERVER=http://<LiveTalking机器IP>:8050 LIVETALKING_OUTPUT=webrtc-packed ./start-overlay.sh`。
-- 人脸框不准时重做 avatar：下巴缺失调大 `--pads 0 20 0 0`，裁剪抖动可加 `--nosmooth`。
-
-## 4. 配置
-
-主服务配置文件：
-
-| 文件 | 用途 |
-| --- | --- |
-| `config.yaml` | 团队共享默认值。 |
-| `.env.example` | 环境变量模板。 |
-| `.env` | 当前机器真实配置，不提交。 |
-| `testclient/.env.example` | 测试客户端模板。 |
-| `testclient/.env` | 测试客户端真实配置，不提交。 |
-
-常用变量：
-
-| 变量 | 默认 | 取值/范围 | 说明 |
-| --- | --- | --- | --- |
-| `LIVETALKING_CONFIG_PATH` | `config.yaml` | 相对路径或绝对路径 | 主配置文件路径；相对路径按仓库根目录解析。 |
-| `HF_ENDPOINT` | `https://hf-mirror.com` | `http/https` URL | Hugging Face 下载端点；直连稳定时可改官方端点。 |
-| `LIVETALKING_HOST` | `0.0.0.0` | IP/hostname | 主服务监听地址；`0.0.0.0` 允许远程访问，`127.0.0.1` 仅本机。 |
-| `LIVETALKING_PORT` | `8050` | `1-65535` | 主服务 HTTP/WebSocket 端口。 |
-| `LIVETALKING_MAX_SESSION` | `1` | `>=1` | 最大并发 session 数；alpha 桌面显示通常只需要 1。 |
-| `LIVETALKING_MODEL` | `wav2lip` | `wav2lip` / `musetalk` / `ultralight` | 数字人后端模型。 |
-| `AVATAR_ID` | `wav2lip_avatar_female_model` | `data/avatars/` 下目录名 | 当前加载的 avatar。 |
-| `LIVETALKING_BATCH_SIZE` | `4` | `>=1`，常用 `1-16` | 推理 batch；小一些延迟低，大一些可能吞吐高但更占显存。 |
-| `LIVETALKING_FPS` | `25` | `>0`，建议 `25` | 内部视频节奏；素材通常按 25fps 制作。 |
-| `LIVETALKING_TRANSPORT` | `webrtc` | `webrtc` / `rtmp` / `rtcpush` / `virtualcam` | 基础输出方式；本地 alpha/Web/overlay 显示建议保持 `webrtc`。 |
-| `LIVETALKING_ALPHA_OUTPUT` | `1` | bool：`1/0`、`true/false` | 开启 `/alpha/input/audio`、`/alpha/webrtc/packed_offer`、`/alpha/ws`、`/alpha/audio`。 |
-| `LIVETALKING_TTS` | `robottts` | 常用 `robottts` | TTS 插件；交接主链路统一用 robottts 兼容接口。 |
-| `TTS_SERVER_URL` | `http://127.0.0.1:8036` | `http/https` URL | robottts 兼容 TTS 服务地址。 |
-| `ROBOTTTS_MODE` | `instruct2` | 由 TTS 服务解释 | robottts 模式，透传给 TTS。 |
-| `LIVETALKING_MOTION_STRATEGY` | `weighted_no_repeat` | `sequence` / `random` / `weighted_random` / `no_repeat_random` / `weighted_no_repeat` | 同一状态下多个动作素材的选择策略。 |
-| `MOTION_LLM_BASE_URL` | 空 | `http/https` URL 或空 | `/motion/plan` 使用的可选 LLM 地址。 |
-| `MOTION_LLM_MODEL` | 空 | string 或空 | `/motion/plan` 使用的可选 LLM 模型名。 |
-
-端口联动：
-
-| 改动 | 同步修改 |
-| --- | --- |
-| LiveTalking 端口 | `LIVETALKING_SERVER`、`VITE_LIVETALKING_URL`、`VITE_ALPHA_INPUT_WS`。 |
-| TTS 端口 | `TTS_SERVER_URL`、`VITE_TTS_SERVER_URL`。 |
-| 远程访问 | 客户端地址改成服务机器 IP 或端口转发后的地址。 |
-
-## 5. 常用接口样例
-
-接口协议和字段说明见 [docs/API-PROTOCOL.md](docs/API-PROTOCOL.md)。
-
-创建 alpha session：
-
-```bash
-curl -X POST http://127.0.0.1:8050/alpha/session \
-  -H 'Content-Type: application/json' \
-  -d '{"reuse":true}'
-```
-
-文本驱动：
+`/alpha/speak` 会让 LiveTalking 调用配置的 TTS，再驱动数字人：
 
 ```bash
 curl -X POST http://127.0.0.1:8050/alpha/speak \
@@ -299,68 +178,79 @@ curl -X POST http://127.0.0.1:8050/alpha/speak \
   }'
 ```
 
-外部 TTS 推音频：
-
-```bash
-curl -X POST http://127.0.0.1:8036/tts/task/start \
-  -H 'Content-Type: application/json' \
-  -d '{
-    "task_id": "demo-001",
-    "text": "这段话由外部 TTS 生成音频，再推给 LiveTalking。",
-    "voice_id": 0,
-    "mode": "instruct2",
-    "prompts": "请自然清晰地朗读。",
-    "target_hardware": "ws://127.0.0.1:8050/alpha/input/audio"
-  }'
-```
-
-alpha 视频：
+### 5.2 外部音频流驱动
 
 ```text
-ws://127.0.0.1:8050/alpha/ws?max_height=720&fps=25&format=jpeg&quality=80
-ws://127.0.0.1:8050/alpha/ws?format=bgra
+ws://127.0.0.1:8050/alpha/input/audio?sessionid=<sessionid>&interrupt=1
 ```
 
-动作素材：
+消息顺序：
 
-```bash
-curl -X POST http://127.0.0.1:8050/motion/select \
-  -H 'Content-Type: application/json' \
-  -d '{
-    "sessionid": "当前 session id",
-    "kind": "speaking",
-    "action_id": "auto"
-  }'
+```text
+TEXT   start JSON
+BINARY PCM16 mono 16kHz chunk
+BINARY PCM16 mono 16kHz chunk
+TEXT   end JSON
 ```
 
-Wav2Lip 支持新版 avatar-local 动作格式：动作素材和 `motion.json` 都放在 `data/avatars/<avatar_id>/` 下。`speaking` 和 `idle` 两个状态可以分别制作多个动作素材，并用 `auto` 自动素材池轮换播放。没有 `motion.json` 的 avatar 继续按原有方式运行。制作流程、素材要求、批量 manifest 和参数范围见 [docs/SPEAKING-MOTION-CLIPS.md](docs/SPEAKING-MOTION-CLIPS.md)。
+音频过短或 chunk 间隔不稳定，会导致嘴部和 speaking/idle 状态抖动。
 
-## 6. avatar 制作和导入
+### 5.3 透明视频输出
 
-avatar 目录统一放在：
+本机 overlay 或 PPT 桌面容器：
+
+```text
+GET /alpha/ws?format=rgba&fps=25&max_height=720
+```
+
+浏览器预览：
+
+```text
+POST /alpha/webrtc/packed_offer
+```
+
+完整接口见 [docs/DIGITAL-HUMAN-EXTERNAL-API.md](docs/DIGITAL-HUMAN-EXTERNAL-API.md)。
+
+## 6. avatar 制作
+
+avatar 统一放在：
 
 ```text
 data/avatars/<avatar_id>/
 ```
 
-当前支持两种 avatar 目录格式：
+### 6.1 Wav2Lip 基础 avatar
 
-| 格式 | 识别方式 | 适合场景 | 加载行为 |
-| --- | --- | --- | --- |
-| 基础格式 | 目录下没有 `motion.json` | 单套循环帧，或兼容旧素材 | 主 avatar 从 `data/avatars/<avatar_id>/` 加载；动作素材可继续放旧外置目录 `data/speaking_actions/<avatar_id>/`、`data/idle_actions/<avatar_id>/`。 |
-| avatar-local 动作格式 | 目录下存在 `motion.json` | 一个 avatar 内管理多个说话/静息动作 | 主 avatar 和动作素材都放在 `data/avatars/<avatar_id>/` 内，动作池按 `motion.json` 配置选择。 |
+准备模型：
 
-基础格式最少需要：
-
-```text
-data/avatars/<avatar_id>/
-  full_imgs/
-  face_imgs/
-  coords.pkl
-  metadata.json        可选
+```bash
+HF_ENDPOINT=https://hf-mirror.com ./scripts/download-models.sh wav2lip
+HF_ENDPOINT=https://hf-mirror.com ./scripts/download-models.sh s3fd
 ```
 
-avatar-local 动作格式推荐结构：
+制作：
+
+```bash
+uv run --python .venv/bin/python python -m avatars.wav2lip.genavatar \
+  --video_path /path/to/person.png \
+  --img_size 256 \
+  --avatar_id my_avatar
+```
+
+`--video_path` 支持图片、图片目录或视频。透明显示建议输入 RGBA PNG 或已抠图 PNG 序列。
+
+常用参数：
+
+| 参数 | 范围/取值 | 说明 |
+| --- | --- | --- |
+| `--img_size` | 正整数，Wav2Lip256 常用 `256` | 嘴部推理输入尺寸。 |
+| `--pads top bottom left right` | 常用 `-50` 到 `100` | 人脸框边距；下巴缺失增大 `bottom`。 |
+| `--nosmooth` | 开关 | 人脸框跟随不准时可试。 |
+| `--face_det_batch_size` | 正整数 | OOM 时降到 `8/4/1`。 |
+
+### 6.2 多动作 avatar
+
+一个 avatar 可以包含多个 `idle` 和 `speaking` 原子动作：
 
 ```text
 data/avatars/<avatar_id>/
@@ -370,89 +260,21 @@ data/avatars/<avatar_id>/
   metadata.json
   motion.json
   motions/
-    speaking/<action_id>/
     idle/<action_id>/
+    speaking/<action_id>/
 ```
 
-每个 `motions/<kind>/<action_id>/` 目录本身也是一套基础格式，至少包含 `full_imgs/`、`face_imgs/`、`coords.pkl`。
+制作、批量 manifest 和动作策略见 [docs/SPEAKING-MOTION-CLIPS.md](docs/SPEAKING-MOTION-CLIPS.md)。
 
-带 `motion.json`、`motions/speaking`、`motions/idle` 的 avatar-local 制作流程，见 [docs/SPEAKING-MOTION-CLIPS.md#制作带多动作的-avatar-local-avatar](docs/SPEAKING-MOTION-CLIPS.md#制作带多动作的-avatar-local-avatar)。
+### 6.3 MuseTalk
 
-切换数字人：
-
-```bash
-AVATAR_ID=<avatar_id> ./entrypoint.sh
-```
-
-### 5.1 Wav2Lip
-
-适合快速制作、桌面助手、透明 PNG/PNG 序列。
-
-必要文件：
-
-```text
-models/wav2lip.pth
-data/avatars/<avatar_id>/full_imgs/
-data/avatars/<avatar_id>/face_imgs/
-data/avatars/<avatar_id>/coords.pkl
-```
-
-准备模型：
-
-```bash
-HF_ENDPOINT=https://hf-mirror.com ./scripts/download-models.sh wav2lip
-./scripts/download-models.sh s3fd
-```
-
-制作命令：
-
-```bash
-HF_ENDPOINT=https://hf-mirror.com uv run --python .venv/bin/python python -m avatars.wav2lip.genavatar \
-  --video_path /path/to/person.png \
-  --img_size 256 \
-  --avatar_id my_avatar
-```
-
-`--video_path` 支持图片、图片目录或视频。透明显示建议用 RGBA PNG 或 PNG 序列。
-
-| 参数 | 范围/取值 | 默认 | 说明 |
-| --- | --- | --- | --- |
-| `--video_path` | 文件或目录 | 必填 | 输入素材。 |
-| `--avatar_id` | 目录名 | `wav2lip_avatar1` | 输出目录名。 |
-| `--save_path` | 目录 | `data/avatars` | avatar 根目录。 |
-| `--img_size` | 正整数 | `96` | 普通模型可用 96；`wav2lip256` 建议 256。 |
-| `--pads top bottom left right` | 常用 `-50` 到 `100` | `0 10 0 0` | 人脸框边距；下巴缺失增大 `bottom`。 |
-| `--nosmooth` | 开关 | 关闭 | 裁剪跟不上脸时可试。 |
-| `--face_det_batch_size` | 正整数 | `16` | OOM 时降到 `8/4/1`。 |
-
-绿幕素材可先抠成 PNG 序列：
-
-```bash
-uv run --python .venv/bin/python python tools/chroma_key_video.py \
-  --input /path/to/green-screen.mp4 \
-  --out-dir tmp/green_avatar_alpha_frames \
-  --preview tmp/green_avatar_alpha_preview.png
-```
-
-### 5.2 MuseTalk
-
-质量潜力更高，依赖更重。制作前准备模型：
+MuseTalk 依赖更重，质量潜力更高，但是由于生成模糊等原因目前不使用：
 
 ```bash
 HF_ENDPOINT=https://hf-mirror.com ./scripts/download-models.sh musetalk
-```
-
-需要额外安装 MMPose/MMCV 相关依赖：
-
-```bash
 uv run --python .venv/bin/python pip install -U openmim
 uv run --python .venv/bin/python mim install "mmengine" "mmcv" "mmdet" "mmpose"
-```
-
-制作命令：
-
-```bash
-HF_ENDPOINT=https://hf-mirror.com uv run --python .venv/bin/python python -m avatars.musetalk.genavatar \
+uv run --python .venv/bin/python python -m avatars.musetalk.genavatar \
   --file /path/to/person.mp4 \
   --avatar_id my_musetalk_avatar \
   --version v15 \
@@ -461,103 +283,16 @@ HF_ENDPOINT=https://hf-mirror.com uv run --python .venv/bin/python python -m ava
   --parsing_mode jaw
 ```
 
-| 参数 | 范围/取值 | 默认 | 说明 |
-| --- | --- | --- | --- |
-| `--file` | 图片、PNG 目录或视频 | 必填 | 输入素材。 |
-| `--avatar_id` | 目录名 | `musetalk_avatar1` | 输出目录名。 |
-| `--version` | `v1` / `v15` | `v15` | 推荐 `v15`。 |
-| `--bbox_shift` | 常用 `-50` 到 `50` | `0` | 嘴部位置偏时小步调。 |
-| `--extra_margin` | 常用 `0-40` | `10` | 下巴/嘴巴被截断时调大。 |
-| `--parsing_mode` | `jaw` / `neck` / `raw` | `jaw` | mask 范围。 |
-| `--gpu_id` | GPU 编号 | `0` | 兼容参数。 |
+## 7. 排障
 
-### 5.3 Ultralight
-
-轻量方案，需要已有 checkpoint。
-
-```bash
-uv run --python .venv/bin/python python -m avatars.ultralight.genavatar \
-  --video_path /path/to/person.mp4 \
-  --img_size 168 \
-  --checkpoint /path/to/ultralight.pth \
-  --avatar_id my_ultralight_avatar
-```
-
-必要文件：
-
-```text
-data/avatars/<avatar_id>/full_imgs/
-data/avatars/<avatar_id>/face_imgs/
-data/avatars/<avatar_id>/coords.pkl
-data/avatars/<avatar_id>/ultralight.pth
-```
-
-## 7. 测试客户端
-
-测试客户端说明见 [testclient/README.md](testclient/README.md)。
-
-最小启动：
-
-```bash
-cd /path/to/LiveTalking/testclient
-cp .env.example .env
-./start-tts.sh
-./start-web.sh
-./start-overlay.sh
-```
-
-常用变量：
-
-| 变量 | 默认 | 取值/范围 | 说明 |
-| --- | --- | --- | --- |
-| `TEST_TTS_PROVIDER` | `edge` | `edge` / `bailian` | 测试 TTS provider。 |
-| `TTS_SERVICE_PORT` | `8036` | `1-65535` | 测试 TTS 端口。 |
-| `TEST_CLIENT_PORT` | `8070` | `1-65535` | Web 测试页端口。 |
-| `VITE_LIVETALKING_URL` | `http://127.0.0.1:8050` | `http/https` URL | Web 浏览器访问 LiveTalking 的地址。 |
-| `VITE_ALPHA_INPUT_WS` | `ws://127.0.0.1:8050/alpha/input/audio` | `ws/wss` URL | TTS task 推音频目标。 |
-| `VITE_ALPHA_OUTPUT` | `webrtc-packed` | `webrtc-packed` / `ws` | Web 视频输出链路；正常使用保持默认。 |
-| `LIVETALKING_SERVER` | `http://127.0.0.1:8050` | `http/https` URL | overlay 连接的 LiveTalking 地址。 |
-| `LIVETALKING_OUTPUT` | `ws` | `ws` / `webrtc-packed` | overlay 视频输出链路；本机显示用 `ws`，远程显示用 `webrtc-packed`。 |
-| `LIVETALKING_PLAY_AUDIO` | `0` | bool：`0/1` | overlay 是否播放 LiveTalking 输出音频。 |
-
-Web/overlay 的帧率、最大高度、编码格式、渲染器等属于高级排障参数，默认值由代码提供，需要时见 [testclient/README.md](testclient/README.md) 临时覆盖。
-
-## 8. 排错
-
-端口：
-
-```bash
-ss -ltnp | grep -E ':8036|:8050|:8070'
-```
-
-接口：
-
-```bash
-curl http://127.0.0.1:8036/health
-curl -X POST http://127.0.0.1:8050/alpha/session \
-  -H 'Content-Type: application/json' \
-  -d '{"reuse":true}'
-```
-
-常见问题：
-
-| 问题 | 处理 |
+| 现象 | 处理 |
 | --- | --- |
-| Web/overlay 连不上 | 检查端口、IP、VS Code/SSH 端口转发和 `.env` 地址。 |
-| overlay 没画面 | 确认 `LIVETALKING_ALPHA_OUTPUT=1`；本机默认连接 `/alpha/ws`，远程 packed 模式连接 `/alpha/webrtc/packed_offer`。 |
-| 画面尺寸不对 | 检查 `data/avatars/<avatar_id>/full_imgs` 原图宽高；显示缩放不裁剪原图。 |
-| 声音重复 | 保持 `LIVETALKING_PLAY_AUDIO=0`，只让一个组件播放声音。 |
-| 推理卡顿 | 降低 `LIVETALKING_BATCH_SIZE`，降低 overlay/web 拉流 `fps/max_height`。 |
-| 人脸裁剪不准 | Wav2Lip 调 `--pads`；MuseTalk 调 `--bbox_shift`、`--extra_margin`。 |
-| Hugging Face 访问慢 | 使用 `HF_ENDPOINT=https://hf-mirror.com`。 |
+| 服务起不来 | 确认 `.venv` 存在，`models/wav2lip.pth` 已下载，端口未被占用。 |
+| Web/overlay 连不上 | 检查 `LIVETALKING_PORT`、`VITE_LIVETALKING_URL`、`LIVETALKING_SERVER`。 |
+| 没有透明视频 | 确认 `LIVETALKING_ALPHA_OUTPUT=1`。 |
+| 声音重复 | 只保留一个播放端，通常关闭 overlay/Web 播放。 |
+| 嘴部抖动 | TTS 推流要持续稳定，避免非常短的音频片段反复 start/end。 |
+| 动作切换卡顿 | 开启动作缓存、预加载和预取，或减少动作素材分辨率。 |
+| 人脸贴回不准 | Wav2Lip 调 `--pads`、`--nosmooth`；MuseTalk 调 `--bbox_shift`、`--extra_margin`。 |
 
-## 9. 交接清单
-
-1. `uv sync --python 3.10 --inexact`
-2. `cp .env.example .env`
-3. `HF_ENDPOINT=https://hf-mirror.com ./scripts/download-models.sh wav2lip-demo`
-4. 启动真实 `robottts` 兼容 TTS，或先启动 `testclient/backend`
-5. `./entrypoint.sh`
-6. `testclient/web` 验证文字、TTS task、视频
-7. `testclient/overlay` 验证透明置顶显示
-8. 替换自己的 avatar，设置 `AVATAR_ID`
+更多生产链路排障见 [docs/PRODUCTION-DEPLOYMENT.md#6-日志和排障](docs/PRODUCTION-DEPLOYMENT.md#6-日志和排障)。

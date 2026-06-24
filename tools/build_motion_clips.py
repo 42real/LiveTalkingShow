@@ -92,6 +92,7 @@ def namespace_from_clip(manifest: dict, defaults: dict, clip: dict) -> SimpleNam
         ffmpeg_path=str(get_value(clip, defaults, "ffmpeg_path", DEFAULT_FFMPEG)),
         nosmooth=as_bool(get_value(clip, defaults, "nosmooth", False)),
         no_loop=as_bool(get_value(clip, defaults, "no_loop", False)),
+        pack_runtime=as_bool(get_value(clip, defaults, "pack_runtime", False)),
         overwrite=as_bool(get_value(clip, defaults, "overwrite", False)),
     )
 
