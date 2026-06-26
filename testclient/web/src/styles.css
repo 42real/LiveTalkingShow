@@ -122,7 +122,6 @@ a.buttonLink {
   padding: 9px 10px;
   cursor: pointer;
   text-decoration: none;
-  font-size: 13px;
 }
 
 button:hover,
@@ -143,6 +142,35 @@ a.buttonLink:hover {
   border-radius: 6px;
   padding: 10px;
   background: #f8fafc;
+}
+
+.collapsePanel summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  cursor: pointer;
+  list-style: none;
+}
+
+.collapsePanel summary::-webkit-details-marker {
+  display: none;
+}
+
+.collapsePanel summary::after {
+  content: "展开";
+  font-size: 12px;
+  color: #51606f;
+}
+
+.collapsePanel[open] summary::after {
+  content: "收起";
+}
+
+.collapsePanel summary span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
 }
 
 .controlHeader,
@@ -212,6 +240,198 @@ a.buttonLink:hover {
   border: 1px solid #93c5fd;
   border-radius: 4px;
   padding: 2px 6px;
+}
+
+.renderPanel em {
+  font-style: normal;
+  font-size: 12px;
+  color: #166534;
+  background: #dcfce7;
+  border: 1px solid #86efac;
+  border-radius: 4px;
+  padding: 2px 6px;
+}
+
+.renderStatus {
+  display: grid;
+  gap: 7px;
+  padding: 9px;
+  border: 1px solid #d9e0e7;
+  border-radius: 6px;
+  background: #ffffff;
+  font-size: 12px;
+  color: #51606f;
+}
+
+.renderStatus strong {
+  color: #17202a;
+}
+
+.renderStatus p {
+  margin: 0;
+  color: #b91c1c;
+  line-height: 1.45;
+  white-space: pre-wrap;
+}
+
+.renderStatus code {
+  display: block;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  padding: 6px 7px;
+  border: 1px solid #d9e0e7;
+  border-radius: 6px;
+  background: #f8fafc;
+  color: #27313b;
+}
+
+.renderStatus video {
+  width: 100%;
+  max-height: 260px;
+  background: #111827;
+  border-radius: 6px;
+}
+
+.renderLibraryApp {
+  max-width: 1440px;
+  margin: 0 auto;
+}
+
+.libraryHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.libraryHeader > div {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.libraryHeader h1 {
+  margin: 0;
+  font-size: 20px;
+  line-height: 1.2;
+}
+
+.libraryHeader span {
+  font-size: 13px;
+  color: #51606f;
+}
+
+.renderLibraryGrid {
+  display: grid;
+  grid-template-columns: minmax(420px, 1fr) minmax(300px, 420px);
+  gap: 14px;
+  align-items: start;
+}
+
+.libraryPlayer {
+  padding: 12px;
+  display: grid;
+  gap: 10px;
+}
+
+.libraryPlayer video {
+  width: 100%;
+  max-height: calc(100vh - 150px);
+  background: #111827;
+  border-radius: 6px;
+}
+
+.libraryMeta {
+  display: grid;
+  gap: 5px;
+  font-size: 12px;
+  color: #51606f;
+}
+
+.libraryMeta strong {
+  color: #17202a;
+}
+
+.libraryMeta code {
+  display: block;
+  overflow-wrap: anywhere;
+  padding: 6px 7px;
+  border: 1px solid #d9e0e7;
+  border-radius: 6px;
+  background: #f8fafc;
+  color: #27313b;
+}
+
+.libraryList {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  max-height: calc(100vh - 92px);
+  overflow: auto;
+  padding-right: 3px;
+}
+
+.libraryCard {
+  display: grid;
+  justify-items: stretch;
+  gap: 5px;
+  padding: 8px;
+  text-align: left;
+  background: #ffffff;
+  border-color: #d9e0e7;
+}
+
+.libraryCardActive {
+  border-color: #2563eb;
+  background: #eff6ff;
+}
+
+.libraryCard video {
+  width: 100%;
+  aspect-ratio: 9 / 16;
+  object-fit: cover;
+  background: #111827;
+  border-radius: 5px;
+}
+
+.libraryCard span {
+  font-size: 12px;
+  font-weight: 650;
+  color: #17202a;
+  overflow-wrap: anywhere;
+}
+
+.libraryCard small,
+.libraryCard em {
+  font-style: normal;
+  font-size: 11px;
+  color: #64748b;
+  overflow-wrap: anywhere;
+}
+
+.libraryError,
+.libraryEmpty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 180px;
+  border: 1px dashed #cbd5df;
+  border-radius: 8px;
+  color: #64748b;
+  background: #ffffff;
+}
+
+.libraryError {
+  justify-content: flex-start;
+  min-height: auto;
+  margin-bottom: 12px;
+  padding: 10px;
+  color: #b91c1c;
+  border-color: #fecaca;
+  background: #fff7f7;
 }
 
 .motionPlanList {
@@ -322,11 +542,23 @@ a.buttonLink:hover {
 }
 
 .classroomStage {
-  --avatar-size: 24%;
+  --avatar-base-height: 48%;
+  --avatar-position: 22%;
+  --avatar-scale: 1;
   display: block;
   background: #101722;
-  padding: 16px;
+  padding: 0;
   min-height: 0;
+  isolation: isolate;
+}
+
+.classroomStage:fullscreen {
+  width: 100vw;
+  height: 100vh;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: #05070b;
 }
 
 .slideStage {
@@ -336,19 +568,17 @@ a.buttonLink:hover {
   display: grid;
   place-items: center;
   background: #0f172a;
-  border-radius: 6px;
+  border-radius: 0;
   overflow: hidden;
 }
 
 .slideStage img {
   display: block;
-  max-width: 100%;
-  max-height: 100%;
-  width: auto;
-  height: auto;
-  object-fit: contain;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
   background: #ffffff;
-  box-shadow: 0 10px 34px rgba(0, 0, 0, 0.28);
+  box-shadow: none;
 }
 
 .slidePlaceholder {
@@ -361,15 +591,21 @@ a.buttonLink:hover {
 
 .classroomStage canvas {
   position: absolute;
-  right: 26px;
+  right: var(--avatar-position);
   bottom: 24px;
   z-index: 3;
-  width: var(--avatar-size);
-  height: auto;
-  max-width: 42%;
-  max-height: 48%;
+  width: auto;
+  height: var(--avatar-base-height);
+  max-width: none;
+  max-height: none;
   object-fit: contain;
+  transform: scale(var(--avatar-scale));
+  transform-origin: right bottom;
   filter: drop-shadow(0 14px 22px rgba(15, 23, 42, 0.24));
+}
+
+.classroomStage:fullscreen canvas {
+  bottom: 0;
 }
 
 .classroomStage .cropOverlay {
@@ -456,6 +692,41 @@ canvas {
 .motionWorkPanel {
   display: grid;
   gap: 14px;
+}
+
+.workHintBox {
+  display: grid;
+  gap: 7px;
+  padding: 10px;
+  border: 1px solid #d9e0e7;
+  border-radius: 6px;
+  background: #f8fafc;
+  font-size: 12px;
+  color: #51606f;
+}
+
+.workHintBox strong {
+  color: #17202a;
+  font-size: 13px;
+}
+
+.workHintBox div,
+.clipMetaLine,
+.clipParamTags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.workHintBox span,
+.clipMetaLine span,
+.clipParamTags span {
+  width: max-content;
+  max-width: 100%;
+  border: 1px solid #d9e0e7;
+  border-radius: 6px;
+  background: #ffffff;
+  padding: 3px 7px;
 }
 
 .sourceBar {
@@ -697,7 +968,7 @@ canvas {
 
 .motionLists {
   display: grid;
-  grid-template-columns: minmax(420px, 1fr) minmax(320px, 0.78fr);
+  grid-template-columns: minmax(360px, 0.78fr) minmax(560px, 1.22fr);
   gap: 14px;
   align-items: start;
 }
@@ -792,7 +1063,25 @@ canvas {
 
 .clipCards {
   display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
+  max-height: min(620px, 62vh);
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.clipCards::-webkit-scrollbar {
+  width: 8px;
+}
+
+.clipCards::-webkit-scrollbar-thumb {
+  background: #cbd5df;
+  border-radius: 999px;
+}
+
+.clipCards::-webkit-scrollbar-track {
+  background: #eef2f6;
+  border-radius: 999px;
 }
 
 .clipCard {
@@ -804,6 +1093,16 @@ canvas {
   background: #ffffff;
   font-size: 13px;
   color: #51606f;
+}
+
+.clipPreviewVideo {
+  width: 100%;
+  aspect-ratio: 9 / 14;
+  max-height: 300px;
+  object-fit: contain;
+  border: 1px solid #d9e0e7;
+  border-radius: 6px;
+  background: #f8fafc;
 }
 
 .clipCard strong {
@@ -858,6 +1157,21 @@ canvas {
 
 .clipMetaRow {
   color: #334155;
+  font-size: 12px;
+}
+
+.clipMetaLine {
+  color: #51606f;
+  font-size: 12px;
+}
+
+.clipParamTags {
+  color: #334155;
+  font-size: 12px;
+}
+
+.clipParamTags span {
+  background: #f8fafc;
 }
 
 .clipEditBox {
@@ -881,6 +1195,7 @@ canvas {
 pre {
   margin: 0;
   flex: 1;
+  max-height: 220px;
   overflow: auto;
   white-space: pre-wrap;
   font-size: 12px;
@@ -901,6 +1216,12 @@ pre {
 
   .workspace {
     grid-template-rows: auto;
+  }
+}
+
+@media (max-width: 1180px) {
+  .clipCards {
+    grid-template-columns: 1fr;
   }
 }
 

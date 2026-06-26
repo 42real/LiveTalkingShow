@@ -58,6 +58,50 @@ function defaultPlaybackForKind(kind) {
   };
 }
 
+const MAX_LOG_ITEMS = 8;
+
+function shortText(value, maxLength = 80) {
+  const text = String(value ?? '');
+  return text.length > maxLength ? `${text.slice(0, maxLength)}...` : text;
+}
+
+function summarizeLogData(data) {
+  if (!data) return '';
+  if (typeof data !== 'object') return shortText(data, 160);
+  if (Array.isArray(data)) return `数组 ${data.length} 项`;
+
+  const entries = Object.entries(data);
+  const parts = entries.slice(0, 8).map(([key, value]) => {
+    if (Array.isArray(value)) return `${key}: ${value.length} 项`;
+    if (value && typeof value === 'object') return `${key}: {...}`;
+    return `${key}: ${shortText(value)}`;
+  });
+  if (entries.length > parts.length) parts.push('...');
+  return parts.join('，');
+}
+
+function clipParamTags(clip) {
+  const sourceInfo = clip.source_info && typeof clip.source_info === 'object' ? clip.source_info : {};
+  const tags = [];
+  if (clip.img_size) tags.push(`img_size ${clip.img_size}`);
+  if (Array.isArray(clip.pads)) tags.push(`pads ${padsToText(clip.pads)}`);
+  if (clip.face_det_batch_size) tags.push(`人脸批量 ${clip.face_det_batch_size}`);
+  if (clip.requested_fps || sourceInfo.requested_fps) tags.push(`生成 ${clip.requested_fps || sourceInfo.requested_fps} fps`);
+  if (typeof clip.chroma_key === 'boolean') tags.push(clip.chroma_key ? '已扣绿' : '未扣绿');
+  if (typeof clip.use_ffmpeg_cut === 'boolean') tags.push(clip.use_ffmpeg_cut ? '先截片段' : '直接取帧');
+  if (sourceInfo.start !== undefined && sourceInfo.end !== undefined && sourceInfo.end !== null) {
+    tags.push(`截取 ${formatTime(sourceInfo.start)}-${formatTime(sourceInfo.end)}`);
+  }
+  return tags;
+}
+
+function formatClipDate(value) {
+  if (!value) return '';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return shortText(value, 32);
+  return date.toLocaleString();
+}
+
 function defaultDraftForKind(kind) {
   if (kind === 'idle') {
     return {
@@ -163,6 +207,14 @@ function buildVideoUrl(baseUrl, videoUrl) {
   return `${baseUrl}${videoUrl.startsWith('/') ? '' : '/'}${videoUrl}`;
 }
 
+function buildSourcePreviewUrl(baseUrl, source, version = '') {
+  const value = String(source || '').trim();
+  if (!value) return '';
+  const query = new URLSearchParams({ source: value });
+  if (version) query.set('v', String(version));
+  return `${baseUrl}/motion/source/video?${query.toString()}`;
+}
+
 async function fetchWithTimeout(url, options = {}, timeoutMs = 30000) {
   const controller = new AbortController();
   const timeoutId = window.setTimeout(() => controller.abort(), timeoutMs);
@@ -174,6 +226,10 @@ async function fetchWithTimeout(url, options = {}, timeoutMs = 30000) {
   } finally {
     window.clearTimeout(timeoutId);
   }
+}
+
+function wait(ms) {
+  return new Promise((resolve) => window.setTimeout(resolve, ms));
 }
 
 function makeSegmentId() {
@@ -207,6 +263,7 @@ function App() {
   const [busy, setBusy] = useState('');
   const [status, setStatus] = useState('等待加载视频');
   const [logs, setLogs] = useState([]);
+  const [workHint, setWorkHint] = useState({ title: '', steps: [] });
   const [sourceInfo, setSourceInfo] = useState(null);
   const [videoSrc, setVideoSrc] = useState('');
   const [facePreview, setFacePreview] = useState(null);
@@ -290,8 +347,9 @@ function App() {
 
   const addLog = useCallback((message, data) => {
     const time = new Date().toLocaleTimeString();
-    const suffix = data ? ` ${JSON.stringify(data)}` : '';
-    setLogs((items) => [`[${time}] ${message}${suffix}`, ...items].slice(0, 80));
+    const summary = summarizeLogData(data);
+    const suffix = summary ? ` ${summary}` : '';
+    setLogs((items) => [`[${time}] ${message}${suffix}`, ...items].slice(0, MAX_LOG_ITEMS));
   }, []);
 
   const setSetting = useCallback((key, value) => {
@@ -373,8 +431,13 @@ function App() {
       const resp = await fetch(`${normalized}/motion/clips${suffix ? `?${suffix}` : ''}`);
       const payload = await resp.json();
       if (!resp.ok || payload.code !== 0) throw new Error(payload.msg || 'clips failed');
-      setClips(Array.isArray(payload.data?.clips) ? payload.data.clips : []);
-      addLog('素材库已刷新', payload.data || {});
+      const nextClips = Array.isArray(payload.data?.clips) ? payload.data.clips : [];
+      setClips(nextClips);
+      addLog('素材库已刷新', {
+        kind: settings.clipKind,
+        avatar_id: settings.avatarId.trim(),
+        count: nextClips.length
+      });
     } catch (error) {
       addLog('素材库刷新失败', { error: String(error) });
     }
@@ -503,6 +566,10 @@ function App() {
     }
     setBusy('probe');
     setStatus('正在加载视频');
+    setWorkHint({
+      title: '正在读取视频信息',
+      steps: ['检查视频路径', '读取分辨率、时长、fps 和帧数', '准备页面预览地址']
+    });
     try {
       const resp = await fetch(`${normalized}/motion/source/probe`, {
         method: 'POST',
@@ -522,6 +589,14 @@ function App() {
       setStartMark(0);
       setEndMark(Math.min(Number(data.duration || 0), 4));
       setStatus('视频已加载');
+      setWorkHint({
+        title: '视频已加载',
+        steps: [
+          `${data.width || 0} x ${data.height || 0}`,
+          `${Number(data.fps || 0).toFixed(2)} fps`,
+          `时长 ${formatTime(data.duration || 0)}`
+        ]
+      });
       addLog('视频已加载', {
         duration: data.duration,
         fps: data.fps,
@@ -532,6 +607,7 @@ function App() {
       setSourceInfo(null);
       setVideoSrc('');
       setStatus('视频加载失败');
+      setWorkHint({ title: '视频加载失败', steps: ['请检查视频路径、允许目录和后端服务'] });
       addLog('视频加载失败', { error: String(error) });
     } finally {
       setBusy('');
@@ -549,6 +625,10 @@ function App() {
 
     setBusy('upload');
     setStatus('正在上传视频');
+    setWorkHint({
+      title: '正在选择视频',
+      steps: ['上传到后端临时目录', '读取视频信息', '生成预览地址']
+    });
     try {
       const formData = new FormData();
       formData.append('file', file);
@@ -568,6 +648,7 @@ function App() {
       await loadSource(source);
     } catch (error) {
       setStatus('视频选择失败');
+      setWorkHint({ title: '视频选择失败', steps: ['请检查文件大小、格式和后端服务'] });
       addLog('视频选择失败', { error: String(error) });
     } finally {
       setBusy('');
@@ -582,6 +663,10 @@ function App() {
     }
     setBusy('detect');
     setStatus('正在检测人脸框');
+    setWorkHint({
+      title: '正在检查人脸范围',
+      steps: ['截取片段开始点附近的一帧', '自动检测人脸位置', '把当前 pads 叠加成红色生成框']
+    });
     try {
       const resp = await fetchWithTimeout(`${normalized}/motion/source/detect`, {
         method: 'POST',
@@ -597,6 +682,10 @@ function App() {
       if (!resp.ok || payload.code !== 0) throw new Error(payload.msg || 'detect failed');
       setFacePreview(payload.data || null);
       setStatus('人脸框已检测');
+      setWorkHint({
+        title: '人脸框已检测',
+        steps: ['蓝框是自动检测到的人脸', '红框是加上 pads 后真正送去生成的区域', '调 pads 后红框会跟着变化']
+      });
       addLog('人脸框已检测', {
         base: payload.data?.base_box,
         padded: payload.data?.padded_box
@@ -604,6 +693,7 @@ function App() {
     } catch (error) {
       setFacePreview(null);
       setStatus('人脸框检测失败');
+      setWorkHint({ title: '人脸框检测失败', steps: ['可以换到更清晰的开始帧，或者先确认视频里有正脸'] });
       addLog('人脸框检测失败', { error: String(error) });
     } finally {
       setBusy('');
@@ -728,52 +818,102 @@ function App() {
     const busyKey = segment.localId || segment.actionId;
     setBusy(busyKey);
     setStatus(`正在生成 ${segment.actionId}`);
+    setWorkHint({
+      title: `正在生成 ${segment.actionId}`,
+      steps: [
+        settings.useFfmpegCut ? '先用 FFmpeg 截出当前片段' : '直接从源视频取当前时间段',
+        '检测人脸并按 pads 得到生成框',
+        `写入 Wav2Lip 要用的人脸素材，img_size=${settings.imgSize}`,
+        settings.chromaKey ? '把绿色背景扣成透明输出' : '保留原视频背景',
+        '写入素材库并刷新列表'
+      ]
+    });
     try {
       const activeSessionId = sessionId || await ensureSession();
-      const resp = await fetch(`${normalized}/motion/clips/create`, {
+      const createBody = {
+        sessionid: activeSessionId,
+        avatar_id: settings.avatarId.trim(),
+        kind: settings.clipKind,
+        source: settings.source.trim(),
+        action_id: String(segment.actionId).trim(),
+        display_name: String(segment.displayName || '').trim(),
+        start: toNumber(segment.start),
+        end: toNumber(segment.end),
+        fps: toNumber(settings.fps, 30),
+        max_frames: Number.parseInt(settings.maxFrames || '0', 10),
+        img_size: Number.parseInt(settings.imgSize || '256', 10),
+        pads: parsePads(settings.pads),
+        face_det_batch_size: Number.parseInt(settings.faceBatchSize || '8', 10),
+        tags: segment.tags || draft.tags,
+        best_for: segment.bestFor || draft.bestFor,
+        play_mode: segment.playMode || draft.playMode,
+        can_reverse: segment.canReverse ?? draft.canReverse,
+        weight: toNumber(segment.weight ?? draft.weight, 1),
+        min_cycles: Number.parseInt(segment.minCycles || draft.minCycles || '1', 10),
+        max_cycles: Number.parseInt(segment.maxCycles || draft.maxCycles || draft.minCycles || '1', 10),
+        switch_at_boundary: segment.switchAtBoundary ?? draft.switchAtBoundary,
+        enabled: segment.enabled ?? draft.enabled,
+        chroma_key: settings.chromaKey,
+        use_ffmpeg_cut: settings.useFfmpegCut,
+        ffmpeg_path: settings.ffmpegPath,
+        overwrite: false
+      };
+      const resp = await fetch(`${normalized}/motion/clips/create-task`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          sessionid: activeSessionId,
-          avatar_id: settings.avatarId.trim(),
-          kind: settings.clipKind,
-          source: settings.source.trim(),
-          action_id: String(segment.actionId).trim(),
-          display_name: String(segment.displayName || '').trim(),
-          start: toNumber(segment.start),
-          end: toNumber(segment.end),
-          fps: toNumber(settings.fps, 30),
-          max_frames: Number.parseInt(settings.maxFrames || '0', 10),
-          img_size: Number.parseInt(settings.imgSize || '256', 10),
-          pads: parsePads(settings.pads),
-          face_det_batch_size: Number.parseInt(settings.faceBatchSize || '8', 10),
-          tags: segment.tags || draft.tags,
-          best_for: segment.bestFor || draft.bestFor,
-          play_mode: segment.playMode || draft.playMode,
-          can_reverse: segment.canReverse ?? draft.canReverse,
-          weight: toNumber(segment.weight ?? draft.weight, 1),
-          min_cycles: Number.parseInt(segment.minCycles || draft.minCycles || '1', 10),
-          max_cycles: Number.parseInt(segment.maxCycles || draft.maxCycles || draft.minCycles || '1', 10),
-          switch_at_boundary: segment.switchAtBoundary ?? draft.switchAtBoundary,
-          enabled: segment.enabled ?? draft.enabled,
-          chroma_key: settings.chromaKey,
-          use_ffmpeg_cut: settings.useFfmpegCut,
-          ffmpeg_path: settings.ffmpegPath,
-          overwrite: false
-        })
+        body: JSON.stringify(createBody)
       });
       const payload = await resp.json();
-      if (!resp.ok || payload.code !== 0) throw new Error(payload.msg || 'create failed');
+      if (!resp.ok || payload.code !== 0) throw new Error(payload.msg || 'create task failed');
+      const taskId = payload.data?.task_id;
+      if (!taskId) throw new Error('task id missing');
+      addLog('生成任务已开始', { action_id: segment.actionId, task_id: taskId });
+
+      let task = payload.data?.task || {};
+      for (let index = 0; index < 600; index += 1) {
+        const taskResp = await fetch(`${normalized}/motion/tasks/${taskId}`);
+        const taskPayload = await taskResp.json();
+        if (!taskResp.ok || taskPayload.code !== 0) throw new Error(taskPayload.msg || 'task status failed');
+        task = taskPayload.data || {};
+        const taskMessage = task.message || '正在生成动作素材';
+        setStatus(taskMessage);
+        setWorkHint({
+          title: taskMessage,
+          steps: [
+            `任务状态：${task.status || '-'}`,
+            `当前步骤：${task.step || '-'}`,
+            '页面每秒检查一次后端状态',
+            '完成后会自动刷新素材库'
+          ]
+        });
+        if (task.status === 'succeeded') break;
+        if (task.status === 'failed') throw new Error(task.error || 'create failed');
+        await wait(1000);
+      }
+      if (task.status !== 'succeeded') throw new Error('生成任务超时');
       setStatus(`${segment.actionId} 已生成`);
+      setWorkHint({
+        title: `${segment.actionId} 已生成`,
+        steps: [
+          `fps ${settings.fps}`,
+          `img_size ${settings.imgSize}`,
+          `pads ${settings.pads}`,
+          `人脸批量 ${settings.faceBatchSize}`
+        ]
+      });
       updateSegment(segment.localId, 'generated', true);
-      addLog('片段已生成到素材库', payload.data?.metadata || {});
-      if (Array.isArray(payload.data?.clips)) {
-        setClips(payload.data.clips);
+      addLog('片段已生成到素材库', task.result?.metadata || {});
+      if (Array.isArray(task.result?.clips)) {
+        setClips(task.result.clips);
       } else {
         await refreshClips(activeSessionId);
       }
     } catch (error) {
       setStatus(`${segment.actionId} 生成失败`);
+      setWorkHint({
+        title: `${segment.actionId} 生成失败`,
+        steps: ['先看日志里的错误，再检查源视频、片段 id、pads 和后端服务']
+      });
       addLog('生成失败', { action_id: segment.actionId, error: String(error) });
     } finally {
       setBusy('');
@@ -918,6 +1058,14 @@ function App() {
               <button type="button" onClick={checkBackend}>
                 <Cable size={15} />检查后端
               </button>
+            </div>
+            <div className="workHintBox">
+              <strong>{workHint.title || status}</strong>
+              <div>
+                {(workHint.steps.length ? workHint.steps : ['选择视频、标记片段，再生成动作素材。']).map((step) => (
+                  <span key={step}>{step}</span>
+                ))}
+              </div>
             </div>
             <label>
               片段类型
@@ -1076,10 +1224,11 @@ function App() {
               <label>
                 pads
                 <input value={settings.pads} onChange={(event) => setSetting('pads', event.target.value)} />
+                <span className="fieldHint">顺序是上、下、左、右。它不会重新找脸，只是在检测框基础上把生成范围往四边挪动或者扩大。</span>
               </label>
               <div className="facePadTool">
                 <div className="facePadHead">
-                  <span>人脸框预览</span>
+                  <span>人脸范围预览</span>
                   <button type="button" onClick={detectFacePreview} disabled={!settings.source.trim() || busy === 'detect'}>
                     <RefreshCw size={15} />{busy === 'detect' ? '检测中' : '检查人脸框'}
                   </button>
@@ -1093,9 +1242,10 @@ function App() {
                     </div>
                     <div className="facePadControls">
                       <div className="faceLegend">
-                        <span><i className="legendBase" />检测框：{formatBox(facePreview.base_box)}</span>
-                        <span><i className="legendPadded" />生成框：{formatBox(paddedPreviewBox)}</span>
+                        <span><i className="legendBase" />蓝框是自动检测到的人脸：{formatBox(facePreview.base_box)}</span>
+                        <span><i className="legendPadded" />红框是真正送给 Wav2Lip 的区域：{formatBox(paddedPreviewBox)}</span>
                       </div>
+                      <span className="fieldHint">如果红框压到嘴下面，嘴型就容易下移；如果红框太大，嘴部会更糊。一般先让红框围住脸的主要区域，再根据嘴的位置微调。</span>
                       <div className="padsGrid motionPadsGrid">
                         {PAD_FIELDS.map(({ key, label }) => (
                           <label key={key}>
@@ -1191,8 +1341,23 @@ function App() {
             </div>
             <div className="clipCards">
               {clips.length === 0 && <span className="clipEmpty">暂无动作片段</span>}
-              {clips.map((clip) => (
+              {clips.map((clip) => {
+                const paramTags = clipParamTags(clip);
+                const clipDate = formatClipDate(clip.created_at || clip.updated_at);
+                const previewVersion = clip.updated_at || clip.created_at || clip.frame_count || '';
+                const previewUrl = buildSourcePreviewUrl(normalized, clip.cut_video, previewVersion);
+                return (
                 <div className="clipCard" key={clip.action_id}>
+                  {previewUrl && (
+                    <video
+                      className="clipPreviewVideo"
+                      src={previewUrl}
+                      muted
+                      loop
+                      controls
+                      preload="metadata"
+                    />
+                  )}
                   <div className="clipCardHead">
                     <div>
                       <strong>{clip.display_name || clip.action_id}</strong>
@@ -1212,8 +1377,17 @@ function App() {
                       </button>
                     </div>
                   </div>
-                  <span>{clip.frame_count || 0} 帧 / {clip.fps || '-'} fps</span>
+                  <div className="clipMetaLine">
+                    <span>{clip.frame_count || 0} 帧</span>
+                    <span>{clip.fps || '-'} fps</span>
+                    {clipDate && <span>{clipDate}</span>}
+                  </div>
                   <span className="clipMetaRow">{clipPlaybackText(clip)}</span>
+                  {paramTags.length > 0 && (
+                    <div className="clipParamTags">
+                      {paramTags.map((item) => <span key={item}>{item}</span>)}
+                    </div>
+                  )}
                   {clip.description && <span>{clip.description}</span>}
                   {clip.best_for && <span>适合：{clip.best_for}</span>}
                   {Array.isArray(clip.tags) && clip.tags.length > 0 && <span>标签：{clip.tags.join(', ')}</span>}
@@ -1305,7 +1479,8 @@ function App() {
                     </div>
                   )}
                 </div>
-              ))}
+                );
+              })}
             </div>
           </section>
 

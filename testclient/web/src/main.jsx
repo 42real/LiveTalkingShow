@@ -8,6 +8,8 @@ import {
   Eye,
   EyeOff,
   ImageUp,
+  Maximize2,
+  Minimize2,
   Mic,
   Play,
   Presentation,
@@ -89,6 +91,16 @@ const PAD_LABELS = {
   right: '右'
 };
 const PAD_KEYS = ['top', 'bottom', 'left', 'right'];
+const RENDER_LIP_BACKENDS = [
+  { value: 'wav2lip256', label: '256 Wav2Lip 主线' },
+  { value: 'onnx_base', label: 'ONNX base 实验' }
+];
+const RENDER_ENHANCE_MODES = [
+  { value: 'none', label: '不增强' },
+  { value: 'realesr-animevideov3', label: 'realesr-animevideov3 局部增强' },
+  { value: 'realesrgan-x4plus-anime', label: 'realesrgan-x4plus-anime 局部增强' },
+  { value: 'clear_reality_x4', label: 'clear_reality_x4.onnx（ONNX）' }
+];
 
 function waitMs(ms) {
   return new Promise((resolve) => window.setTimeout(resolve, ms));
@@ -109,8 +121,9 @@ function padsFromArray(values) {
   };
 }
 
-function formatPads(padsValue) {
-  return PAD_KEYS.map((key) => `${PAD_LABELS[key]} ${padsValue[key] ?? 0}`).join('，');
+function formatPads(value) {
+  const pads = value || {};
+  return `上 ${Number(pads.top) || 0}，下 ${Number(pads.bottom) || 0}，左 ${Number(pads.left) || 0}，右 ${Number(pads.right) || 0}`;
 }
 
 function parseFrame(packet) {
@@ -331,7 +344,6 @@ function App() {
   const [videoPreviewFps, setVideoPreviewFps] = useState(DEFAULTS.videoPreviewFps);
   const [videoRenderIntervalMs, setVideoRenderIntervalMs] = useState(DEFAULTS.videoRenderIntervalMs);
   const [sharpness, setSharpness] = useState(DEFAULTS.sharpness);
-  const [showOverlay, setShowOverlay] = useState(true);
   const [pads, setPads] = useState({ top: 0, bottom: 0, left: 0, right: 0 });
   const [generationPads, setGenerationPads] = useState({ top: 0, bottom: 0, left: 0, right: 0 });
   const [pasteDeltaPads, setPasteDeltaPads] = useState({ top: 0, bottom: 0, left: 0, right: 0 });
@@ -339,8 +351,6 @@ function App() {
   const [selectedMotion, setSelectedMotion] = useState('');
   const [idleClips, setIdleClips] = useState([]);
   const [selectedIdleMotion, setSelectedIdleMotion] = useState('');
-  const [tuningInfo, setTuningInfo] = useState(null);
-  const [canvasBox, setCanvasBox] = useState({ left: 0, top: 0, width: 0, height: 0 });
   const [voices, setVoices] = useState([]);
   const [sessionId, setSessionId] = useState('');
   const [status, setStatus] = useState('idle');
@@ -352,10 +362,19 @@ function App() {
   const [motionPlan, setMotionPlan] = useState([]);
   const [motionPlanProvider, setMotionPlanProvider] = useState('');
   const [motionPlanRunning, setMotionPlanRunning] = useState(false);
+  const [renderLipBackend, setRenderLipBackend] = useState('wav2lip256');
+  const [renderEnhanceMode, setRenderEnhanceMode] = useState('none');
+  const [renderMaxFrames, setRenderMaxFrames] = useState(150);
+  const [renderUnlimitedFrames, setRenderUnlimitedFrames] = useState(false);
+  const [renderRealtimeEnhance, setRenderRealtimeEnhance] = useState(false);
+  const [renderTask, setRenderTask] = useState(null);
   const [classroomMode, setClassroomMode] = useState(false);
+  const [showOverlay, setShowOverlay] = useState(true);
   const [slideItems, setSlideItems] = useState([]);
   const [slideIndex, setSlideIndex] = useState(0);
-  const [avatarSize, setAvatarSize] = useState(24);
+  const [avatarPosition, setAvatarPosition] = useState(22);
+  const [avatarScale, setAvatarScale] = useState(100);
+  const [classroomFullscreen, setClassroomFullscreen] = useState(false);
   const canvasRef = useRef(null);
   const stageRef = useRef(null);
   const slideInputRef = useRef(null);
@@ -382,6 +401,14 @@ function App() {
   const frameStatsRef = useRef({ lastAt: performance.now(), lastSeq: 0, fps: 0 });
   const audioStatsRef = useRef({ chunks: 0, bytes: 0, lastUpdateAt: 0 });
   const currentSlide = slideItems[slideIndex] || null;
+  const renderEnhanceOptions = useMemo(() => (
+    RENDER_ENHANCE_MODES.filter((item) => {
+      if (renderLipBackend === 'onnx_base') {
+        return item.value === 'none' || item.value === 'clear_reality_x4';
+      }
+      return item.value !== 'clear_reality_x4';
+    })
+  ), [renderLipBackend]);
 
   const addLog = useCallback((message, data) => {
     const time = new Date().toLocaleTimeString();
@@ -404,48 +431,6 @@ function App() {
     };
   }, [liveTalkingUrl, ttsServerUrl, videoMaxHeight, videoMaxWidth, videoPreviewFps]);
 
-  const updateCanvasBox = useCallback(() => {
-    const canvas = canvasRef.current;
-    const stage = stageRef.current;
-    if (!canvas || !stage) return;
-    const canvasRect = canvas.getBoundingClientRect();
-    const stageRect = stage.getBoundingClientRect();
-    setCanvasBox({
-      left: canvasRect.left - stageRect.left,
-      top: canvasRect.top - stageRect.top,
-      width: canvasRect.width,
-      height: canvasRect.height
-    });
-  }, []);
-
-  useEffect(() => {
-    updateCanvasBox();
-    window.addEventListener('resize', updateCanvasBox);
-    return () => window.removeEventListener('resize', updateCanvasBox);
-  }, [updateCanvasBox]);
-
-  const buildOverlayStyle = useCallback((bbox) => {
-    if (!showOverlay || !bbox || !canvasBox.width || !canvasBox.height) return null;
-    const sourceWidth = tuningInfo?.source_width || frameInfo.width || 1;
-    const sourceHeight = tuningInfo?.source_height || frameInfo.height || 1;
-    const scaleX = canvasBox.width / sourceWidth;
-    const scaleY = canvasBox.height / sourceHeight;
-    return {
-      left: `${canvasBox.left + bbox.x1 * scaleX}px`,
-      top: `${canvasBox.top + bbox.y1 * scaleY}px`,
-      width: `${Math.max(1, (bbox.x2 - bbox.x1) * scaleX)}px`,
-      height: `${Math.max(1, (bbox.y2 - bbox.y1) * scaleY)}px`
-    };
-  }, [canvasBox, frameInfo.height, frameInfo.width, showOverlay, tuningInfo]);
-
-  const baseOverlayStyle = useMemo(
-    () => buildOverlayStyle(tuningInfo?.base_bbox),
-    [buildOverlayStyle, tuningInfo]
-  );
-  const paddedOverlayStyle = useMemo(
-    () => buildOverlayStyle(tuningInfo?.padded_bbox),
-    [buildOverlayStyle, tuningInfo]
-  );
   const canvasStyle = useMemo(() => ({
     filter: sharpness > 0
       ? `contrast(${1 + sharpness * 0.006}) saturate(${1 + sharpness * 0.002})`
@@ -478,8 +463,6 @@ function App() {
       ctx.drawImage(bitmap, 0, 0, frame.width, frame.height);
       bitmap.close();
     }
-    window.requestAnimationFrame(updateCanvasBox);
-
     const stats = frameStatsRef.current;
     const now = performance.now();
     const elapsed = now - stats.lastAt;
@@ -491,7 +474,7 @@ function App() {
       stats.fps = fps;
     }
     setFrameInfo({ width: frame.width, height: frame.height, seq: frame.seq, fps });
-  }, [addLog, updateCanvasBox]);
+  }, [addLog]);
 
   const renderLatestFrame = useCallback(() => {
     renderTimerRef.current = 0;
@@ -619,7 +602,6 @@ function App() {
     });
     packedRendererRef.current = renderer;
     renderer.draw(video, width, height, packedWidth);
-    window.requestAnimationFrame(updateCanvasBox);
 
     const stats = frameStatsRef.current;
     const now = performance.now();
@@ -650,7 +632,7 @@ function App() {
         videoReadyState: video.readyState
       });
     }
-  }, [addLog, updateCanvasBox]);
+  }, [addLog]);
 
   const schedulePackedRenderFrame = useCallback(() => {
     const video = packedVideoRef.current;
@@ -707,6 +689,14 @@ function App() {
   }, [addLog, schedulePackedRenderFrame, stopPackedRenderLoop]);
 
   const connectPackedWebRTC = useCallback(async () => {
+    const currentPeer = rtcPeerRef.current;
+    if (
+      currentPeer &&
+      ['new', 'connecting', 'connected'].includes(currentPeer.connectionState)
+    ) {
+      addLog('packed WebRTC 已在连接中，不重复创建', { state: currentPeer.connectionState });
+      return;
+    }
     stopPackedWebRTC(false);
     const connectToken = packedConnectTokenRef.current + 1;
     packedConnectTokenRef.current = connectToken;
@@ -807,6 +797,7 @@ function App() {
       sessionid: answer.sessionid,
       tracks: answer.tracks
     });
+    return peer;
   }, [
     addLog,
     applyPackedAudioPlayback,
@@ -821,6 +812,7 @@ function App() {
   const connectVideo = useCallback(() => {
     if (alphaOutput === 'webrtc-packed') {
       connectPackedWebRTC().catch((error) => {
+        stopPackedWebRTC(false);
         setVideoState('error');
         addLog('packed WebRTC 连接失败', { error: String(error) });
       });
@@ -988,18 +980,34 @@ function App() {
     }
   };
 
+  const refreshVoices = useCallback(async () => {
+    try {
+      const resp = await fetch(`${normalized.tts}/tts/voices`);
+      const payload = await resp.json();
+      const nextVoices = Array.isArray(payload.voices) ? payload.voices : [];
+      setVoices(nextVoices);
+      if (nextVoices.length > 0 && !nextVoices.some((voice) => Number(voice.id) === Number(voiceId))) {
+        setVoiceId(Number(nextVoices[0].id));
+      }
+    } catch (error) {
+      addLog('加载音色失败', { error: String(error) });
+    }
+  }, [addLog, normalized.tts, voiceId]);
+
+  useEffect(() => {
+    refreshVoices();
+  }, [refreshVoices]);
+
   const applyTuningPayload = useCallback((payload) => {
     if (!payload?.data) return;
     const data = payload.data;
-    setTuningInfo(data);
     if (data.sessionid) setSessionId(String(data.sessionid));
     if (Array.isArray(data.pads) && data.pads.length >= 4) {
       setPads(padsFromArray(data.pads));
     }
     setGenerationPads(padsFromArray(data.generation_pads || data.baked_pads));
     setPasteDeltaPads(padsFromArray(data.paste_delta_pads));
-    window.requestAnimationFrame(updateCanvasBox);
-  }, [updateCanvasBox]);
+  }, []);
 
   const syncTuning = useCallback(async (targetSessionId = sessionId) => {
     try {
@@ -1242,30 +1250,6 @@ function App() {
     voiceId
   ]);
 
-  const updatePads = useCallback(async (nextPads) => {
-    setPads(nextPads);
-    try {
-      const resp = await fetch(`${normalized.live}/alpha/tuning`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          sessionid: sessionId || undefined,
-          pads: [nextPads.top, nextPads.bottom, nextPads.left, nextPads.right]
-        })
-      });
-      const payload = await resp.json();
-      if (!resp.ok || payload.code !== 0) throw new Error(payload.msg || 'tuning failed');
-      applyTuningPayload(payload);
-    } catch (error) {
-      addLog('更新 pads 失败', { error: String(error) });
-    }
-  }, [addLog, applyTuningPayload, normalized.live, sessionId]);
-
-  const setPadValue = useCallback((key, value) => {
-    const nextPads = { ...pads, [key]: Number.parseInt(value || '0', 10) };
-    updatePads(nextPads);
-  }, [pads, updatePads]);
-
   const createSession = async () => {
     if (alphaOutput === 'webrtc-packed') {
       if (sessionId && rtcPeerRef.current) {
@@ -1330,6 +1314,109 @@ function App() {
       addLog('/alpha/speak 失败', { error: String(error) });
     }
   };
+
+  useEffect(() => {
+    if (renderLipBackend === 'wav2lip256' && renderEnhanceMode === 'clear_reality_x4') {
+      setRenderEnhanceMode('none');
+    }
+    if (
+      renderLipBackend === 'onnx_base' &&
+      ['realesr-animevideov3', 'realesrgan-x4plus-anime'].includes(renderEnhanceMode)
+    ) {
+      setRenderEnhanceMode('none');
+    }
+  }, [renderEnhanceMode, renderLipBackend]);
+
+  const generateRenderVideo = useCallback(async () => {
+    setStatus('生成视频中');
+    setRenderTask(null);
+    try {
+      const activeSessionId = await ensureAlphaSession();
+      const resp = await fetch(`${normalized.live}/render/video-task`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          sessionid: activeSessionId,
+          avatar_id: DEFAULTS.avatarId || undefined,
+          action_id: selectedMotion || 'auto',
+          text,
+          voice_id: voiceId,
+          prompts,
+          mode,
+          tts_server_url: normalized.tts,
+          lip_backend: renderLipBackend,
+          enhance_mode: renderEnhanceMode,
+          max_frames: renderUnlimitedFrames ? 0 : renderMaxFrames,
+          fps: 30,
+          batch_size: 1
+        })
+      });
+      const payload = await resp.json();
+      if (!resp.ok || payload.code !== 0) throw new Error(payload.msg || 'render task failed');
+      const taskId = payload.data.task_id;
+      setRenderTask(payload.data.task || { task_id: taskId, status: 'queued' });
+      addLog('视频生成任务已提交', {
+        task_id: taskId,
+        lip_backend: renderLipBackend,
+        enhance_mode: renderEnhanceMode
+      });
+
+      for (let index = 0; index < 720; index += 1) {
+        await waitMs(1200);
+        const statusResp = await fetch(`${normalized.live}/render/tasks/${taskId}`);
+        const statusPayload = await statusResp.json();
+        if (!statusResp.ok || statusPayload.code !== 0) throw new Error(statusPayload.msg || 'render status failed');
+        const task = statusPayload.data;
+        setRenderTask(task);
+        if (task.status === 'succeeded') {
+          setStatus('视频已生成');
+          addLog('视频已生成', task.result || {});
+          return;
+        }
+        if (task.status === 'failed') {
+          throw new Error(task.error || task.message || '视频生成失败');
+        }
+      }
+      throw new Error('视频生成仍在运行，请稍后刷新任务状态');
+    } catch (error) {
+      setStatus('视频生成失败');
+      addLog('视频生成失败', { error: String(error) });
+    }
+  }, [
+    addLog,
+    ensureAlphaSession,
+    mode,
+    normalized.live,
+    normalized.tts,
+    prompts,
+    renderEnhanceMode,
+    renderLipBackend,
+    renderMaxFrames,
+    renderUnlimitedFrames,
+    selectedMotion,
+    text,
+    voiceId
+  ]);
+
+  const saveRealtimeRenderConfig = useCallback(async (enabled = renderRealtimeEnhance) => {
+    try {
+      const resp = await fetch(`${normalized.live}/render/realtime`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          enabled,
+          lip_backend: renderLipBackend,
+          enhance_mode: renderEnhanceMode
+        })
+      });
+      const payload = await resp.json();
+      if (!resp.ok || payload.code !== 0) throw new Error(payload.msg || 'realtime config failed');
+      setRenderRealtimeEnhance(Boolean(payload.data?.enabled));
+      addLog('实时增强实验配置已保存', payload.data || {});
+    } catch (error) {
+      addLog('实时增强实验配置保存失败', { error: String(error) });
+    }
+  }, [addLog, normalized.live, renderEnhanceMode, renderLipBackend, renderRealtimeEnhance]);
 
   const pushViaTask = async () => {
     setStatus('task');
@@ -1408,6 +1495,21 @@ function App() {
     setSlideIndex((index) => Math.min(slideItems.length - 1, index + 1));
   }, [slideItems.length]);
 
+  const toggleClassroomFullscreen = useCallback(async () => {
+    const target = stageRef.current;
+    if (!target) return;
+    try {
+      if (document.fullscreenElement === target) {
+        await document.exitFullscreen();
+      } else {
+        setClassroomMode(true);
+        await target.requestFullscreen();
+      }
+    } catch (error) {
+      addLog('切换课堂全屏失败', { error: String(error) });
+    }
+  }, [addLog]);
+
   useEffect(() => {
     const handleKeyDown = (event) => {
       if (!classroomMode) return;
@@ -1418,6 +1520,14 @@ function App() {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [classroomMode, nextSlide, prevSlide]);
 
+  useEffect(() => {
+    const handleFullscreenChange = () => {
+      setClassroomFullscreen(document.fullscreenElement === stageRef.current);
+    };
+    document.addEventListener('fullscreenchange', handleFullscreenChange);
+    return () => document.removeEventListener('fullscreenchange', handleFullscreenChange);
+  }, []);
+
   return (
     <main className="app">
       <section className={`workspace ${classroomMode ? 'workspaceClassroom' : ''}`}>
@@ -1427,125 +1537,92 @@ function App() {
             <span>RobotTTS 流式测试</span>
           </div>
 
-          <label>
-            LiveTalking
-            <input value={liveTalkingUrl} onChange={(event) => setLiveTalkingUrl(event.target.value)} />
-          </label>
-          <label>
-            TTS Server
-            <input value={ttsServerUrl} onChange={(event) => setTtsServerUrl(event.target.value)} />
-          </label>
-          <label>
-            Alpha Audio Input
-            <input value={alphaInputWs} onChange={(event) => setAlphaInputWs(event.target.value)} />
-          </label>
-
-          <label>
-            Alpha Output
-            <select value={alphaOutput} onChange={(event) => setAlphaOutput(normalizeAlphaOutput(event.target.value))}>
-              <option value="webrtc-packed">webrtc-packed</option>
-              <option value="ws">ws</option>
-            </select>
-          </label>
-
-          <div className="grid2">
+          <details className="tuningPanel collapsePanel">
+            <summary>
+              <span><SlidersHorizontal size={16} />高级设置</span>
+            </summary>
             <label>
-              Voice
-              <select value={voiceId} onChange={(event) => setVoiceId(Number.parseInt(event.target.value, 10))}>
-                {voices.length === 0 && <option value={voiceId}>voice {voiceId}</option>}
-                {voices.map((voice) => (
-                  <option value={voice.id} key={voice.id}>{voice.id} {voice.name}</option>
-                ))}
-              </select>
+              LiveTalking
+              <input value={liveTalkingUrl} onChange={(event) => setLiveTalkingUrl(event.target.value)} />
             </label>
             <label>
-              Mode
-              <select value={mode} onChange={(event) => setMode(event.target.value)}>
-                <option value="instruct2">instruct2</option>
-                <option value="zero-shot">zero-shot</option>
-              </select>
+              TTS Server
+              <input value={ttsServerUrl} onChange={(event) => setTtsServerUrl(event.target.value)} />
             </label>
-          </div>
-
-          <div className="grid2">
             <label>
-              Max Width
+              Alpha Audio Input
+              <input value={alphaInputWs} onChange={(event) => setAlphaInputWs(event.target.value)} />
+            </label>
+
+            <div className="grid2">
+              <label>
+                Alpha Output
+                <select value={alphaOutput} onChange={(event) => setAlphaOutput(normalizeAlphaOutput(event.target.value))}>
+                  <option value="webrtc-packed">webrtc-packed</option>
+                  <option value="ws">ws</option>
+                </select>
+              </label>
+              <label>
+                Voice
+                <select value={voiceId} onChange={(event) => setVoiceId(Number.parseInt(event.target.value, 10))}>
+                  {voices.length === 0 && <option value={voiceId}>voice {voiceId}</option>}
+                  {voices.map((voice) => (
+                    <option value={voice.id} key={voice.id}>{voice.id} {voice.name}</option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                Mode
+                <select value={mode} onChange={(event) => setMode(event.target.value)}>
+                  <option value="instruct2">instruct2</option>
+                  <option value="zero-shot">zero-shot</option>
+                </select>
+              </label>
+            </div>
+
+            <div className="grid2">
+              <label>
+                Max Width
+                <input
+                  type="number"
+                  min="0"
+                  step="1"
+                  value={videoMaxWidth}
+                  onChange={(event) => setVideoMaxWidth(Number.parseInt(event.target.value || '0', 10))}
+                />
+              </label>
+              <label>
+                Max Height
+                <input
+                  type="number"
+                  min="0"
+                  step="1"
+                  value={videoMaxHeight}
+                  onChange={(event) => setVideoMaxHeight(Number.parseInt(event.target.value || '0', 10))}
+                />
+              </label>
+              <label>
+                Video FPS
+                <input
+                  type="number"
+                  min="0"
+                  step="1"
+                  value={videoPreviewFps}
+                  onChange={(event) => setVideoPreviewFps(Number.parseFloat(event.target.value || '0'))}
+                />
+              </label>
+            </div>
+            <label>
+              Render Interval
               <input
                 type="number"
-                min="0"
+                min="16"
                 step="1"
-                value={videoMaxWidth}
-                onChange={(event) => setVideoMaxWidth(Number.parseInt(event.target.value || '0', 10))}
+                value={videoRenderIntervalMs}
+                onChange={(event) => setVideoRenderIntervalMs(Math.max(16, Number.parseInt(event.target.value || '40', 10)))}
               />
             </label>
-            <label>
-              Max Height
-              <input
-                type="number"
-                min="0"
-                step="1"
-                value={videoMaxHeight}
-                onChange={(event) => setVideoMaxHeight(Number.parseInt(event.target.value || '0', 10))}
-              />
-            </label>
-            <label>
-              Video FPS
-              <input
-                type="number"
-                min="0"
-                step="1"
-                value={videoPreviewFps}
-                onChange={(event) => setVideoPreviewFps(Number.parseFloat(event.target.value || '0'))}
-              />
-            </label>
-          </div>
-          <label>
-            Render Interval
-            <input
-              type="number"
-              min="16"
-              step="1"
-              value={videoRenderIntervalMs}
-              onChange={(event) => setVideoRenderIntervalMs(Math.max(16, Number.parseInt(event.target.value || '40', 10)))}
-            />
-          </label>
-
-          <div className="tuningPanel">
-            <div className="controlHeader">
-              <span><SlidersHorizontal size={16} />贴回区域</span>
-              <button type="button" className="iconButton" onClick={() => setShowOverlay((value) => !value)}>
-                {showOverlay ? <Eye size={15} /> : <EyeOff size={15} />}
-              </button>
-            </div>
-            <div className="padSummary">
-              <span>当前使用：{formatPads(pads)}</span>
-              <span>生成 avatar 时：{formatPads(generationPads)}</span>
-              <strong>贴回差值：{formatPads(pasteDeltaPads)}</strong>
-            </div>
-            <div className="padsGrid">
-              {Object.entries(PAD_LABELS).map(([key, label]) => (
-                <label className="padControl" key={key}>
-                  <span>{label} {pads[key]}</span>
-                  <input
-                    type="range"
-                    min="-300"
-                    max="300"
-                    step="1"
-                    value={pads[key]}
-                    onChange={(event) => setPadValue(key, event.target.value)}
-                  />
-                </label>
-              ))}
-            </div>
-            <div className="controlRow">
-              <button type="button" onClick={() => updatePads({ top: 0, bottom: 0, left: 0, right: 0 })}>
-                <RotateCcw size={15} />重置
-              </button>
-              <button type="button" onClick={() => syncTuning()}>
-                <Cable size={15} />同步
-              </button>
-            </div>
-          </div>
+          </details>
 
           <div className="tuningPanel">
             <div className="controlHeader">
@@ -1683,16 +1760,32 @@ function App() {
               </button>
             </div>
             <label>
-              数字人大小 {avatarSize}%
+              数字人位置 {avatarPosition}%
               <input
                 type="range"
-                min="14"
-                max="42"
+                min="-18"
+                max="44"
                 step="1"
-                value={avatarSize}
-                onChange={(event) => setAvatarSize(Number.parseInt(event.target.value || '24', 10))}
+                value={avatarPosition}
+                onChange={(event) => setAvatarPosition(Number.parseInt(event.target.value || '22', 10))}
               />
             </label>
+            <label>
+              数字人缩放 {avatarScale}%
+              <input
+                type="range"
+                min="60"
+                max="180"
+                step="5"
+                value={avatarScale}
+                onChange={(event) => setAvatarScale(Number.parseInt(event.target.value || '100', 10))}
+              />
+            </label>
+            <span className="fieldHint">位置会以右下角为基准调整，数值越小越靠右，可以拖到负数让数字人伸出展示区；缩放只改变数字人大小。</span>
+            <button type="button" onClick={toggleClassroomFullscreen}>
+              {classroomFullscreen ? <Minimize2 size={16} /> : <Maximize2 size={16} />}
+              {classroomFullscreen ? '退出全屏' : '全屏播放'}
+            </button>
           </div>
 
           <label>
@@ -1704,11 +1797,11 @@ function App() {
             <textarea value={text} onChange={(event) => setText(event.target.value)} />
           </label>
 
-          <div className="tuningPanel motionPlanPanel">
-            <div className="controlHeader">
+          <details className="tuningPanel motionPlanPanel collapsePanel">
+            <summary>
               <span><SlidersHorizontal size={16} />动作编排</span>
               {motionPlanProvider && <em>{motionPlanProvider === 'llm' ? '大模型' : '规则兜底'}</em>}
-            </div>
+            </summary>
             <div className="buttons">
               <button type="button" onClick={planMotions}>
                 <Send size={16} />编排动作
@@ -1728,7 +1821,91 @@ function App() {
                 </div>
               ))}
             </div>
-          </div>
+          </details>
+
+          <details className="tuningPanel renderPanel collapsePanel">
+            <summary>
+              <span><Video size={16} />生成视频</span>
+              {renderTask?.status && <em>{renderTask.status}</em>}
+            </summary>
+            <div className="grid2">
+              <label>
+                唇形后端
+                <select value={renderLipBackend} onChange={(event) => setRenderLipBackend(event.target.value)}>
+                  {RENDER_LIP_BACKENDS.map((item) => (
+                    <option value={item.value} key={item.value}>{item.label}</option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                画质增强
+                <select value={renderEnhanceMode} onChange={(event) => setRenderEnhanceMode(event.target.value)}>
+                  {renderEnhanceOptions.map((item) => (
+                    <option value={item.value} key={item.value}>{item.label}</option>
+                  ))}
+                </select>
+              </label>
+            </div>
+            <label>
+              最大生成帧数 {renderUnlimitedFrames ? '无限制' : renderMaxFrames}
+              <input
+                type="range"
+                min="30"
+                max="900"
+                step="30"
+                value={renderMaxFrames}
+                disabled={renderUnlimitedFrames}
+                onChange={(event) => setRenderMaxFrames(Number.parseInt(event.target.value || '0', 10))}
+              />
+            </label>
+            <label className="checkboxLine">
+              <input
+                type="checkbox"
+                checked={renderUnlimitedFrames}
+                onChange={(event) => setRenderUnlimitedFrames(event.target.checked)}
+              />
+              不限制帧数，按音频长度生成
+            </label>
+            <label className="checkboxLine">
+              <input
+                type="checkbox"
+                checked={renderRealtimeEnhance}
+                onChange={(event) => {
+                  const checked = event.target.checked;
+                  setRenderRealtimeEnhance(checked);
+                  saveRealtimeRenderConfig(checked);
+                }}
+              />
+              实时增强实验开关
+            </label>
+            <span className="fieldHint">现在推荐先用“生成视频”看效果。实时增强配置会保存，但默认流程不会把 RealESRGAN 接到实时帧里。</span>
+            <div className="buttons">
+              <button type="button" onClick={generateRenderVideo}>
+                <Video size={16} />生成视频
+              </button>
+              <a className="buttonLink" href="/render-library.html" target="_blank" rel="noreferrer">
+                <Video size={16} />视频库
+              </a>
+              <button type="button" onClick={() => saveRealtimeRenderConfig(renderRealtimeEnhance)}>
+                <SlidersHorizontal size={16} />保存配置
+              </button>
+            </div>
+            {renderTask && (
+              <div className="renderStatus">
+                <strong>{renderTask.message || renderTask.step || renderTask.status}</strong>
+                {renderTask.error && <p>{renderTask.error}</p>}
+                {renderTask.result?.elapsed_seconds && <span>耗时 {renderTask.result.elapsed_seconds}s</span>}
+                {renderTask.result?.output && <code>{renderTask.result.output}</code>}
+                {renderTask.result?.output_url && (
+                  <video
+                    key={renderTask.result.output_url}
+                    controls
+                    src={`${normalized.live}${renderTask.result.output_url}?t=${renderTask.updated_at || Date.now()}`}
+                  />
+                )}
+              </div>
+            )}
+          </details>
 
           <div className="buttons">
             <button onClick={checkHealth}><Cable size={16} />检查</button>
@@ -1751,7 +1928,10 @@ function App() {
           <div
             className={`canvasWrap ${DEFAULTS.videoFit === 'native' ? 'canvasWrapNative' : ''} ${classroomMode ? 'classroomStage' : ''}`}
             ref={stageRef}
-            style={classroomMode ? { '--avatar-size': `${avatarSize}%` } : undefined}
+            style={classroomMode ? {
+              '--avatar-position': `${avatarPosition}%`,
+              '--avatar-scale': avatarScale / 100
+            } : undefined}
           >
             {classroomMode && (
               <div className="slideStage">
@@ -1766,8 +1946,6 @@ function App() {
               </div>
             )}
             <canvas ref={canvasRef} style={canvasStyle} />
-            {baseOverlayStyle && <div className="cropOverlay cropOverlayBase" style={baseOverlayStyle} />}
-            {paddedOverlayStyle && <div className="cropOverlay cropOverlayActive" style={paddedOverlayStyle} />}
           </div>
         </div>
 
